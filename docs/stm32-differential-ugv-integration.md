@@ -1,8 +1,8 @@
 # M1 + 東元 400W 差速 UGV 整合
 
-更新日期：2026-11-25。狀態：已完成協定/差速核心、只讀 SDO 診斷與健康回報，並接入 `main.c`。
-已有可建置的 GCC 診斷 ELF/HEX/BIN 與 AGX JSON 監看工具；locomotion driver、運轉狀態機、
-實機驗證及 C2 WebSocket 接線尚未完成。詳見 [只讀診斷操作](read-only-diagnostics.md)。
+更新日期：2026-11-25。已完成協定/差速核心、只讀診斷，以及獨立運動版、M1 locomotion driver 與 C2 控制鏈的軟體實作。
+實機設定、燒錄與實車驗證尚未完成；電池資料的啟動限制仍保留。
+下文保留初期設計與 PDO 規劃；目前運動版採 CiA402 SDO。最新實作、設定與驗收狀態見 [M1 Remote Control](m1-remote-control.md)。
 
 ## 硬體基線
 
