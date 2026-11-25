@@ -32,6 +32,7 @@ C2 的右方向鍵／yaw 滑桿右推會送正 normalized yaw，因此本機型�
 - 使用既有手動控制所有權與 300 ms 輸入 watchdog。沒有新增繞過 runtime 的搖桿直通捷徑。
 - 左右健康與安全條件進入既有 runtime。C2 的 M1 顯示為 Left M1 / Right M1；未設定、失聯、過期不會顯示 OK。OK 表示驅動器健康，不表示已啟動。
 - 僅完成手動控制：位置 odometry 明確無效，既有 encoder guard 會阻擋自主任務；沒有虛構位置、電池百分比或六輪狀態。
+- 已新增 A0 電池電壓量測，R1/R2 尚未設定時量測無效；接線、設定與百分比限制見 [A0 電池量測](m1-battery-a0.md)。
 
 STM32 main loop 中的 watchdog 無法處理 MCU 完全掛住，也無法在 CAN 線已斷時把停止指令送進 M1。上電、重啟與斷線的獨立停車／斷能保護必須在實機驗證；不能假設泛用 CANopen 物件表中的 consumer heartbeat 在此 M1 韌體可用。
 
@@ -77,7 +78,7 @@ ros2 launch laki_apps_ros_robot_bringup robot.launch.py config:=dexmart_m1_ugv.y
 
 ## 尚未解決的電池啟動限制
 
-新控制器沒有電池感測來源。既有 production readiness 要求電池 snapshot，safety policy 也會把缺少電池資料判為 RestrictedOperation，進而阻擋 SelfCheck／啟動。
+已新增 A0 分壓電池電壓來源，但 R1/R2、量測校正與 SOC 對照尚未確認。既有 production readiness 要求電池 snapshot，safety policy 也會把缺少電量百分比判為 RestrictedOperation，進而阻擋 SelfCheck／啟動。
 已備妥 `robot_readiness_m1_remote.yaml` 及可選的 `robot_readiness_policy_path` launch 參數，但單獨使用它仍不會消除 safety 的電池限制。
 將缺少電池資料視為 Nominal 的策略修改已被自動審核拒絕，**沒有套用**。需接入真實電池資料，或由使用者明確核准僅供外部供電調試的策略；不會以假的 100% 電量通過自檢。
 

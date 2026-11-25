@@ -1094,6 +1094,12 @@
           <name>$PROJ_DIR$/../Core/Src/m1_diag_board.c</name>
         </file>
         <file>
+          <name>$PROJ_DIR$/../Core/Src/m1_battery.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../Core/Src/m1_battery_board.c</name>
+        </file>
+        <file>
           <name>$PROJ_DIR$/../Core/Src/stm32g4xx_it.c</name>
         </file>
         <file>
@@ -1115,6 +1121,12 @@
     </group>
     <group>
       <name>STM32G4xx_HAL_Driver</name>
+      <file>
+        <name>$PROJ_DIR$/../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_adc.c</name>
+      </file>
+      <file>
+        <name>$PROJ_DIR$/../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_adc_ex.c</name>
+      </file>
       <file>
         <name>$PROJ_DIR$/../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_fdcan.c</name>
       </file>

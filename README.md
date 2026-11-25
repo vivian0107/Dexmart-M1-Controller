@@ -10,6 +10,11 @@ separate from the motion application's M1M1 protocol. No hardware was flashed.
 The selected motor is the user-specified TECO DTSX06401C4NT3D01, DC48V 400W,
 maximum **4000 motor rpm**. This is not a default motion command or wheel rpm.
 
+Battery voltage is sampled on A0 / PA0 with VREFINT reference compensation.
+The declared maximum is 54 V; R1/R2 remain unset in `Core/Inc/m1_battery_config.h`.
+See [battery wiring, conversion and telemetry](docs/m1-battery-a0.md).
+No unverified resistor values or voltage-to-percentage assumptions enable a reading.
+
 See the [AGX / STM32 integration plan](docs/stm32-differential-ugv-integration.md)
 for the architecture, vehicle geometry, protocol choices and remaining work.
 

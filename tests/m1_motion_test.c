@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "m1_motion.h"
+#include "m1_battery.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,8 +165,10 @@ static void tests(void) {
 }
 int main(int argc,char **argv) {
 #ifdef __unix__
-    if(argc==2 && !strcmp(argv[1],"--stdio")) {
+    if(argc==2 && (!strcmp(argv[1],"--stdio") || !strcmp(argv[1],"--stdio-battery"))) {
         Rig r; struct timespec start,now;
+        uint32_t battery_at=0,battery_seq=0;
+        const int battery_enabled=!strcmp(argv[1],"--stdio-battery");
         initialize(&r); r.stdio_mode=1; clock_gettime(CLOCK_MONOTONIC,&start);
         for(;;) {
             struct pollfd fd={STDIN_FILENO,POLLIN,0}; unsigned char bytes[512]; ssize_t n,i;
@@ -173,6 +176,13 @@ int main(int argc,char **argv) {
             clock_gettime(CLOCK_MONOTONIC,&now);
             { uint32_t t=(uint32_t)((now.tv_sec-start.tv_sec)*1000+(now.tv_nsec-start.tv_nsec)/1000000);
               if(t>r.now) advance(&r,t-r.now); }
+            if(battery_enabled && r.now-battery_at>=500) {
+                const M1_BatteryConfig config={180000,10000,54000,1}; /* simulator only */
+                M1_BatterySample sample=m1_battery_convert(&config,3135,1500,1650,r.now);
+                char line[220];
+                m1_battery_format(&sample,"M1M1",r.m.session,++battery_seq,r.now,line,sizeof(line));
+                emit(&r,line); battery_at=r.now;
+            }
             if(fd.revents&(POLLIN|POLLHUP)) {
                 n=read(STDIN_FILENO,bytes,sizeof(bytes)); if(n<=0) return 0;
                 for(i=0;i<n;++i) m1_motion_input(&r.m,bytes[i]);

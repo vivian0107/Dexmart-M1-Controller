@@ -9,7 +9,7 @@ else()
     set(M1_RUNTIME Core/Src/m1_diagnostics.c Core/Src/m1_diag_board.c)
 endif()
 set(HAL_DIR Drivers/STM32G4xx_HAL_Driver)
-set(HAL_NAMES hal hal_cortex hal_dma hal_dma_ex hal_exti hal_fdcan hal_flash
+set(HAL_NAMES hal hal_adc hal_adc_ex hal_cortex hal_dma hal_dma_ex hal_exti hal_fdcan hal_flash
     hal_flash_ex hal_flash_ramfunc hal_gpio hal_pwr hal_pwr_ex hal_rcc hal_rcc_ex
     hal_uart hal_uart_ex)
 set(HAL_SOURCES)
@@ -19,7 +19,7 @@ endforeach()
 add_executable(m1_diagnostics.elf
     Core/Src/main.c Core/Src/stm32g4xx_it.c Core/Src/stm32g4xx_hal_msp.c
     Core/Src/system_stm32g4xx.c Core/Src/m1_canopen.c ${M1_RUNTIME}
-    Core/Src/m1_gcc_runtime.c
+    Core/Src/m1_gcc_runtime.c Core/Src/m1_battery.c Core/Src/m1_battery_board.c
     Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo.c
     Drivers/CMSIS/Device/ST/STM32G4xx/Source/Templates/gcc/startup_stm32g474xx.s
     ${HAL_SOURCES})

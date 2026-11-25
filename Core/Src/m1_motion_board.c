@@ -1,5 +1,6 @@
 #include "m1_diag_board.h"
 #include "m1_motion.h"
+#include "m1_battery_board.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -13,6 +14,7 @@ static volatile uint16_t head, tail;
 static volatile uint8_t input_lost;
 static uint32_t tx_at, tx_buffer;
 static uint8_t tx_pending;
+static uint32_t battery_at,battery_sequence;
 
 
 static void console(void *unused, const char *line) {
@@ -48,6 +50,7 @@ HAL_StatusTypeDef M1_DiagBoard_Init(FDCAN_HandleTypeDef *can, UART_HandleTypeDef
     bus=can; uart=console_uart;
     head=tail=0; input_lost=0; tx_pending=0;
     m1_motion_init(&diag,transmit,console,flush_bus,NULL);
+    M1_BatteryBoard_Init();
     filter.IdType=FDCAN_STANDARD_ID; filter.FilterIndex=0;
     filter.FilterType=FDCAN_FILTER_RANGE; filter.FilterConfig=FDCAN_FILTER_TO_RXFIFO0;
     filter.FilterID1=0x581; filter.FilterID2=0x5ff;
@@ -117,4 +120,10 @@ void M1_DiagBoard_Poll(void) {
         else if(now-tx_at>=100) { (void)HAL_FDCAN_AbortTxRequest(bus,tx_buffer); tx_pending=0; }
     }
     m1_motion_tick(&diag,now);
+    M1_BatteryBoard_Poll();
+    if(now-battery_at>=500) {
+        char line[220]; M1_BatterySample sample=M1_BatteryBoard_Sample();
+        m1_battery_format(&sample,"M1M1",diag.session,++battery_sequence,now,line,sizeof(line));
+        console(NULL,line); battery_at=now;
+    }
 }
