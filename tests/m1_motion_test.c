@@ -14,7 +14,8 @@
 typedef struct {
     M1_Motion m;
     M1_Frame queue[128];
-    unsigned head,tail,sends,enables,flushes;
+    unsigned head,tail,sends,enables,flushes,writes;
+    int one_node_only;
     uint32_t now;
     uint16_t sw[2];
     int32_t target[2],velocity[2];
@@ -29,6 +30,8 @@ static void put(uint8_t *p,uint32_t v) { unsigned i; for(i=0;i<4;++i) p[i]=(uint
 static int send_frame(void *user,const M1_Frame *f) {
     Rig *r=user;
     assert(m1_motion_frame_allowed(f)); assert(r->head-r->tail<128);
+    if(r->one_node_only) assert(f->id==0x601);
+    if(f->data[0]!=0x40) ++r->writes;
     r->queue[r->head++%128]=*f; ++r->sends;
     if(f->data[0]!=0x40 && f->data[1]==0x40 && f->data[2]==0x60 && f->data[4]==15) ++r->enables;
     return 1;
@@ -70,6 +73,8 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x303d: v=r->mismatch?4:5; size=2; break;
             case 0x60a9: v=0xfd010300u; break;
             case 0x6096: v=1; break;
+            case 0x6083: case 0x6084: v=100; break;
+            case 0x6085: v=200; break;
             case 0x6041: v=r->sw[node]|(r->velocity[node]==0?0x1000u:0); size=2; break;
             case 0x6061: v=r->mode[node]; size=1; break;
             case 0x1001: v=r->error[node]; size=1; break;
@@ -161,6 +166,43 @@ static void tests(void) {
     assert(r.m.state==M1_OFF && !r.m.configured && !r.velocity[0] && !r.velocity[1]);
     assert(strstr(r.log,"session=newlink1 seq=1 cmd=HELLO status=complete reason=session_open"));
     input(&r,"M1M1 testlink 99 MOVE 0.1 0\n"); assert(r.m.state==M1_OFF);
+
+    /* Real single-node path: no node 2 replies or virtual healthy second motor. */
+    initialize(&r); r.one_node_only=1; r.drop[1]=1;
+    input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 INSPECT 1\n"); advance(&r,400);
+    assert(!r.m.configured && !r.writes && !r.enables);
+    assert(strstr(r.log,"cmd=INSPECT status=complete reason=inspected"));
+    assert(strstr(r.log,"index=24745 sub=0 size=4 value=4244701952"));
+    input(&r,"M1M1 bench001 3 BENCH_CONFIG 1 0 0 100 100 200 4244701952 1 1 0\n");
+    input(&r,"M1M1 bench001 4 ARM\n"); advance(&r,400);
+    assert(r.m.state==M1_READY && r.enables==1);
+    input(&r,"M1M1 bench001 5 RPM 1\n");
+    assert(strstr(r.log,"bench_units_or_ready_required")); assert(!r.target[0]);
+    input(&r,"M1M1 bench001 6 DISARM\n"); advance(&r,500); assert(r.m.state==M1_OFF);
+
+    initialize(&r); r.one_node_only=1; r.drop[1]=1;
+    input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 BENCH_CONFIG 1 1 1 100 100 200 4244701952 1 1 1\n");
+    input(&r,"M1M1 bench001 3 ARM\n"); advance(&r,400); assert(r.m.state==M1_READY);
+    input(&r,"M1M1 bench001 4 RPM 11\n"); assert(strstr(r.log,"invalid_bench_rpm"));
+    input(&r,"M1M1 bench001 5 MOVE 0.1 0\n"); assert(!r.target[0]);
+    for(n=0;n<23;++n) {
+        char command[80];
+        snprintf(command,sizeof(command),"M1M1 bench001 %u RPM 10\n",6+n);
+        input(&r,command); advance(&r,100);
+    }
+    advance(&r,500);
+    assert(r.m.state==M1_OFF && !r.velocity[0]);
+    assert(strstr(r.log,"cmd=BENCH_END status=complete reason=standstill_feedback"));
+
+    initialize(&r); r.one_node_only=1; r.drop[0]=1;
+    input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 INSPECT 1\n"); advance(&r,500);
+    assert(!r.writes && !r.enables && !r.m.configured);
+    assert(strstr(r.log,"cmd=INSPECT status=failed reason=sdo_timeout"));
+
+    initialize(&r); r.one_node_only=1;
+    input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 BENCH_CONFIG 1 0 0 100 100 200 4244701952 1 1 0\n");
+    input(&r,"M1M1 bench001 3 ARM\n"); advance(&r,2900);
+    assert(r.enables==1 && r.m.state==M1_OFF && !r.target[0]);
     puts("M1 motion: differential commands, admission, ACKs, stop feedback, timeout and failures passed");
 }
 int main(int argc,char **argv) {

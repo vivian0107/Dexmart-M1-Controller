@@ -1,5 +1,10 @@
 # M1 CANopen / NUCLEO-G474RE
 
+For the first **Windows + one M1** test (default node 1 / CAN 1 Mbps), use the
+[single-motor bench guide](docs/windows-single-motor-test.md) and `tools/m1_bench.py`.
+Read-only inspection and zero-speed enable can be tested before a nonzero run;
+the latter requires confirmed speed units and is limited to 10 motor rpm / 2 s.
+
 **C2 remote-control motion application is now implemented separately.** See
 [the control chain, commissioning settings and remaining deployment gates](docs/m1-remote-control.md).
 Build it with `tools/build_diagnostics.ps1 -Motion -BuildDirectory build/motion`.

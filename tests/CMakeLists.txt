@@ -35,4 +35,8 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME m1_agx_health_contract COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/health_integration.py $<TARGET_FILE:m1_diagnostics_test>)
+    if(UNIX)
+        add_test(NAME m1_single_motor_bench COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/bench_integration.py $<TARGET_FILE:m1_motion_test>)
+    endif()
 endif()

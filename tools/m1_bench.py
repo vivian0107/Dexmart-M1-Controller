@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Windows/AGX USB bench test for ONE M1: node 1, CAN 1 Mbit/s by default.
+
+Default: reads only. --enable tests zero-speed enable/disable. --run additionally
+requires an explicitly confirmed raw-units-per-motor-rpm ratio. No EEPROM writes.
+"""
+import argparse
+from fractions import Fraction
+import json
+import math
+import time
+import uuid
+
+
+def unit_ratio(text):
+    try:
+        value = Fraction(text)
+    except (ValueError, ZeroDivisionError) as error:
+        raise argparse.ArgumentTypeError("expected a positive N or N/D ratio") from error
+    if value <= 0 or max(value.numerator, value.denominator) > 0xFFFFFFFF:
+        raise argparse.ArgumentTypeError("ratio must be positive and fit 32-bit numerator/denominator")
+    return value
+
+
+def fields(line):
+    result = {}
+    for item in line.split()[2:]:
+        key, sep, value = item.partition("=")
+        if not sep or not key or not value or key in result:
+            return {}
+        result[key] = value
+    return result
+
+
+class BenchLink:
+    def __init__(self, port, raw=False):
+        self.port = port
+        self.raw = raw
+        self.session = uuid.uuid4().hex[:16]
+        self.sequence = 0
+        self.buffer = bytearray()
+        self.readbacks = {}
+        self.state = None
+        self.state_sequence = 0
+        self.state_at = 0
+
+    def read_line(self):
+        end = self.buffer.find(b"\n")
+        if end < 0:
+            data = self.port.read(256)
+            self.buffer.extend(data)
+            if len(self.buffer) > 2048:
+                self.buffer.clear()
+                raise RuntimeError("serial framing overflow")
+            end = self.buffer.find(b"\n")
+        if end < 0:
+            return None
+        line = bytes(self.buffer[:end]).decode("ascii", errors="replace").strip()
+        del self.buffer[:end + 1]
+        if self.raw:
+            print(line, flush=True)
+        f = fields(line)
+        if line.startswith("M1M1 STATE ") and f.get("session") == self.session:
+            try:
+                seq = int(f["seq"])
+                if seq > self.state_sequence:
+                    self.state, self.state_sequence, self.state_at = f, seq, time.monotonic()
+            except (ValueError, KeyError):
+                pass
+        return line
+
+    def request(self, command, timeout=3.5):
+        self.sequence += 1
+        seq, verb = self.sequence, command.split()[0]
+        self.port.write(f"M1M1 {self.session} {seq} {command}\n".encode("ascii"))
+        deadline = time.monotonic() + timeout
+        accepted = False
+        while time.monotonic() < deadline:
+            line = self.read_line()
+            if line is None:
+                continue
+            if line.startswith("M1M1 BOOT "):
+                raise RuntimeError("STM32 rebooted during test; no automatic restart")
+            f = fields(line)
+            if f.get("session") != self.session or f.get("seq") != str(seq):
+                continue
+            if line.startswith("M1M1 READ ") and verb == "INSPECT":
+                index, sub, size, value = (int(f[k]) for k in ("index", "sub", "size", "value"))
+                self.readbacks[(index, sub)] = (value, size)
+            if not line.startswith("M1M1 ACK ") or set(f) != {"session", "seq", "cmd", "status", "reason"} or f["cmd"] != verb:
+                continue
+            status, reason = f["status"], f["reason"]
+            if status == "accepted" and reason == "pending" and not accepted:
+                accepted = True  # Never extend the deadline on duplicate ACKs.
+            elif status in {"failed", "rejected"}:
+                raise RuntimeError(f"{verb}: {status}/{reason}")
+            elif status == "complete":
+                expected = {"HELLO": "session_open", "INSPECT": "inspected", "BENCH_CONFIG": "bench_configured",
+                            "ARM": "ready", "RPM": "targets_written", "DISARM": "standstill_feedback"}
+                if reason != expected.get(verb) or (verb in {"INSPECT", "ARM", "RPM", "DISARM"} and not accepted):
+                    continue
+                return
+        raise RuntimeError(f"{verb}: acknowledgement timeout")
+
+    def emergency(self):
+        self.sequence += 1
+        try:
+            self.port.write(f"M1M1 {self.session} {self.sequence} ESTOP\n".encode("ascii"))
+        except Exception:
+            pass  # Independent MCU command watchdog still expires nonzero motion.
+
+    def wait_state(self, state, before, timeout=1):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.state_sequence > before and self.state and self.state.get("state") == state:
+                f = self.state
+                if f.get("lf") == "1" and int(f["lv"]) == 0:
+                    return
+            self.read_line()
+        raise RuntimeError(f"no fresh {state}/zero-speed drive feedback")
+
+
+def inspect_profile(readbacks):
+    expected = {(0x303D, 11): 2, (0x1001, 0): 1, (0x6041, 0): 2, (0x6061, 0): 1,
+                (0x606C, 0): 4, (0x60A9, 0): 4, (0x6096, 1): 4, (0x6096, 2): 4,
+                (0x6083, 0): 4, (0x6084, 0): 4, (0x6085, 0): 4}
+    for key, size in expected.items():
+        if key not in readbacks or readbacks[key][1] != size:
+            raise RuntimeError(f"missing/invalid readback: {key[0]:04X}:{key[1]}")
+    get = lambda index, sub=0: readbacks[(index, sub)][0]
+    return dict(control_mode=get(0x303D, 11), error=get(0x1001), statusword=get(0x6041),
+                mode_display=get(0x6061), velocity_raw=get(0x606C), si_velocity=get(0x60A9),
+                factor_num=get(0x6096, 1), factor_den=get(0x6096, 2),
+                accel=get(0x6083), decel=get(0x6084), quick=get(0x6085))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", required=True, help="ST-LINK VCP, for example COM7")
+    parser.add_argument("--node", type=int, default=1)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--enable", action="store_true", help="zero-speed enable/disable; motor may develop holding torque")
+    action.add_argument("--run", action="store_true", help="short low-speed run, followed by confirmed disable")
+    parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
+    parser.add_argument("--rpm", type=float, default=10)
+    parser.add_argument("--seconds", type=float, default=1)
+    parser.add_argument("--raw", action="store_true", help="print STM32 protocol lines")
+    args = parser.parse_args()
+    if not 1 <= args.node <= 127:
+        parser.error("node must be 1..127")
+    if not math.isfinite(args.rpm) or not 0 < abs(args.rpm) <= 10 or not math.isfinite(args.seconds) or not 0 < args.seconds <= 1.5:
+        parser.error("bench limit: nonzero rpm within +/-10 and duration within (0,1.5] seconds")
+    scale = args.confirmed_units_per_rpm
+    if args.run and (scale is None or scale <= 0 or max(scale.numerator, scale.denominator) > 0xFFFFFFFF):
+        parser.error("--run requires --confirmed-units-per-rpm N/D from actual drive settings/measurement")
+    try:
+        import serial
+    except ImportError:
+        parser.error("Install pyserial: python -m pip install pyserial")
+    with serial.Serial(args.port, 115200, timeout=0.02, write_timeout=0.2) as port:
+        time.sleep(0.3)
+        port.reset_input_buffer()
+        link = BenchLink(port, args.raw)
+        touched = False
+        try:
+            link.request("HELLO")
+            link.request(f"INSPECT {args.node}")
+            p = inspect_profile(link.readbacks)
+            print(json.dumps(dict(node=args.node, can_bps=1000000, **p), indent=2))
+            print("PASS: STM32 read numeric CANopen objects from the selected M1.")
+            if not (args.enable or args.run):
+                return 0
+            if p["control_mode"] != 5 or p["error"] or (p["statusword"] & 0x6F) != 0x40 or p["velocity_raw"]:
+                raise RuntimeError("drive must be Control Mode 5, fault-free, disabled and stationary before enable")
+            if any(p[k] <= 0 for k in ("accel", "decel", "quick", "si_velocity", "factor_num", "factor_den")):
+                raise RuntimeError("drive profile/unit settings are incomplete; check vendor setup")
+            num, den = (scale.numerator, scale.denominator) if args.run else (0, 0)
+            link.request(f"BENCH_CONFIG {args.node} {num} {den} {p['accel']} {p['decel']} {p['quick']} {p['si_velocity']} {p['factor_num']} {p['factor_den']} {int(args.run)}")
+            touched = True
+            before = link.state_sequence
+            link.request("ARM")
+            link.wait_state("ready", before)
+            print("PASS: selected M1 reports Operation Enabled in PV mode at zero speed.")
+            if args.run:
+                deadline = time.monotonic() + args.seconds
+                observed = False
+                while time.monotonic() < deadline:
+                    link.request(f"RPM {args.rpm:.6f}", timeout=0.3)
+                    tick = time.monotonic() + 0.1
+                    while time.monotonic() < tick:
+                        link.read_line()
+                        if link.state and link.state.get("lf") == "1" and int(link.state["lv"]):
+                            observed = True
+                if not observed:
+                    raise RuntimeError("target accepted, but no nonzero actual-velocity feedback observed")
+                print("PASS: nonzero actual-velocity feedback observed; visually confirm shaft motion.")
+            before = link.state_sequence
+            link.request("DISARM")
+            link.wait_state("off", before)
+            touched = False
+            print("PASS: zero-speed feedback and disabled state confirmed.")
+            return 0
+        except (Exception, KeyboardInterrupt) as error:
+            if touched:
+                link.emergency()
+            print(f"FAIL: {error}")
+            return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
