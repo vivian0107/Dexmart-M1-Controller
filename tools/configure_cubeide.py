@@ -104,6 +104,15 @@ def configure():
     ET.indent(tree, space="\t")
     path.write_text('<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<?fileVersion 4.0.0?>' +
                     ET.tostring(tree.getroot(), encoding="unicode") + "\n", encoding="utf-8")
+    launch_path = ROOT / "M1CAN Bench Debug.launch"
+    if launch_path.exists():
+        launch = ET.parse(launch_path)
+        debug = next(c for c in tree.getroot().iter("configuration") if c.get("name") == "Debug")
+        for entry in launch.getroot():
+            if entry.get("key") == "org.eclipse.cdt.launch.PROJECT_BUILD_CONFIG_ID_ATTR":
+                entry.set("value", debug.get("id"))
+        ET.indent(launch, space="    ")
+        launch.write(launch_path, encoding="UTF-8", xml_declaration=True)
     print("CubeIDE: Debug/Release = motion; Diagnostics = read-only; HEX output enabled.")
 
 

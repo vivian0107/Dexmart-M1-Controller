@@ -22,4 +22,18 @@ python tools/configure_cubeide.py
 
 燒錄後運動版 boot 為 `M1M1 BOOT firmware=m1-motion-2 passive=1 bench=1`；只讀版使用 `M1D1`。兩者都不會因燒錄或上電自行轉動。實機步驟見 [Windows 單顆馬達測試](windows-single-motor-test.md)。
 
+## Debug 啟動設定
+
+使用專案內的 [M1CAN Bench Debug.launch](../M1CAN%20Bench%20Debug.launch)。在 Project Explorer 選工程按 F5，開啟 `Run → Debug Configurations → STM32 C/C++ Application → M1CAN Bench Debug`，確認 Main 分頁：
+
+- Project：`M1CN016RE_Controller`
+- C/C++ Application：`Debug/M1CN016RE_Controller.elf`
+- Build configuration：`Debug`
+
+按 Apply 儲存；要燒錄時，先停止馬達並關閉 STO 供電，再接 NUCLEO 的 ST-LINK USB，使用此設定 Debug。下載後預設停在 main，按 Resume 才開始接受串列命令。
+
+舊的 workspace 設定 `M1CN016RE_Controller` 曾把 Project、PROGRAM_NAME 與 loadList 的工程/ELF 全部留空，因此 `CDebugUtils.getCProject(...)` 回傳 null，錯誤發生在連接 ST-LINK 之前。不要繼續按工具列的舊啟動歷史；請明確選新的 `M1CAN Bench Debug`。若新設定未出現，使用 `File → Import → Run/Debug → Launch Configurations` 匯入此檔。
+
+CubeMX 改寫組態 ID 後，`configure_cubeide.py` 會同步更新這份共用 launch 的 Debug 組態參照。此檔保留 main 中斷點，不會自動下馬達運轉命令。
+
 編譯成功只代表建置完成，不能當作 CAN 已接通或馬達已經實測。必須以單顆實機的讀回、零速使能、短轉及停止回授逐步驗證。
