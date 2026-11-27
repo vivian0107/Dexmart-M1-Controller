@@ -35,18 +35,21 @@ NUCLEO-G474RE 的 MCU 雖有 FDCAN，板上仍需要外接 **CAN 收發器**；U
 
 隔離收發器依其隔離側接線規格處理 GND。不得把 PB8/PB9 直接接 CANH/CANL。CAN 總線兩端各需 120 Ω 終端；在全部斷電、核對既有終端後，兩端並聯的 CANH-CANL 電阻約為 60 Ω，避免重複加裝。
 
-建置並用 STM32CubeProgrammer 燒錄 **運動版**（非只讀診斷版）：
+目前專案已由 CubeMX 改成原生 STM32CubeIDE 工程。重新產生工程後，先套用來源與依賴設定：
 
 ```powershell
 cd D:\stm32\M1CN016RE_Controller
-powershell -ExecutionPolicy Bypass -File tools/build_diagnostics.ps1 -Motion -BuildDirectory build/motion
-# 燒錄檔案：build/motion/m1_motion.hex
+python tools/configure_cubeide.py
+# 回到 CubeIDE：重新開啟工程，選 Debug，Project → Clean，再 Build Project。
+# 燒錄檔案：Debug/M1CN016RE_Controller.hex
 python -m pip install pyserial
 python -m serial.tools.list_ports
 ```
 
-STM32CubeProgrammer 選 **ST-LINK / SWD → Connect → 開啟上述 HEX → Download / Verify → Reset / Run**。
-燒錄後板子上電仍為被動狀態，不會自行啟動馬達。這裡使用 GCC `-Motion` 建置產物；IAR 與未加 `-Motion` 的預設建置是另一個只讀診斷應用，不能用來試轉。
+CubeIDE 的 **Debug / Release 是運動版**，**Diagnostics 是只讀版**；請使用 Debug，不要把 Diagnostics 當成試轉韌體。
+STM32CubeProgrammer 選 **ST-LINK / SWD → Connect → 開啟上述 HEX → Download / Verify → Reset / Run**；也可從 CubeIDE 將 Debug 的 ELF 下載到板上。
+燒錄後板子上電仍為被動狀態，不會自行啟動馬達。若停在 debugger 的 main 中斷點，須 Resume 才開始接受串列命令。
+CubeMX 再生會改寫 `.cproject`；再次執行上述設定工具。工具恢復的是 Git 中既有的 ADC 依賴，不修改馬達參數，也不會燒錄或啟動馬達。
 
 新版本 boot 訊息為 `M1M1 BOOT firmware=m1-motion-2 passive=1 bench=1`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-27 檢查時只有 Prolific COM6、未偵測到 ST-LINK，因此不能沿用前一天的 COM3。UART 是 115200，不是 CAN 的 1 Mbps。
 不可同時讓其他串列工具或診斷 monitor 開啟此 COM 埠。

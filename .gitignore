@@ -2,6 +2,7 @@
 /build/
 /Debug/
 /Release/
+/Diagnostics/
 **/Obj/
 **/Exe/
 **/List/
@@ -20,6 +21,7 @@
 # Local editor and OS metadata
 /.vscode/
 /.idea/
+/.settings/stm32cubeide.project.prefs
 __pycache__/
 *.pyc
 .DS_Store
