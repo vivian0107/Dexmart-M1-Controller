@@ -30,7 +30,7 @@ static void put(uint8_t *p,uint32_t v) { unsigned i; for(i=0;i<4;++i) p[i]=(uint
 static int send_frame(void *user,const M1_Frame *f) {
     Rig *r=user;
     assert(m1_motion_frame_allowed(f)); assert(r->head-r->tail<128);
-    if(r->one_node_only) assert(f->id==0x601);
+    if(r->one_node_only) assert(f->id==0x600u+(unsigned)r->one_node_only);
     if(f->data[0]!=0x40) ++r->writes;
     r->queue[r->head++%128]=*f; ++r->sends;
     if(f->data[0]!=0x40 && f->data[1]==0x40 && f->data[2]==0x60 && f->data[4]==15) ++r->enables;
@@ -203,6 +203,22 @@ static void tests(void) {
     input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 BENCH_CONFIG 1 0 0 100 100 200 4244701952 1 1 0\n");
     input(&r,"M1M1 bench001 3 ARM\n"); advance(&r,2900);
     assert(r.enables==1 && r.m.state==M1_OFF && !r.target[0]);
+
+    /* The commissioned bench drive now has CAN node 2; UART SubID 17 is unrelated. */
+    initialize(&r); r.one_node_only=2; r.drop[0]=1;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 INSPECT 2\n"); advance(&r,400);
+    assert(!r.writes && !r.m.configured);
+    assert(strstr(r.log,"cmd=INSPECT status=complete reason=inspected"));
+    input(&r,"M1M1 bench002 3 BENCH_CONFIG 2 1 1 100 100 200 4244701952 1 1 1\n");
+    input(&r,"M1M1 bench002 4 ARM\n"); advance(&r,400); assert(r.m.state==M1_READY);
+    input(&r,"M1M1 bench002 5 RPM -10\n"); advance(&r,100);
+    assert(r.target[1]==-10 && r.velocity[1]==-10 && !r.target[0]);
+    input(&r,"M1M1 bench002 6 STOP\n"); advance(&r,400);
+    assert(r.m.state==M1_READY && !r.velocity[1]);
+    input(&r,"M1M1 bench002 7 RPM 10\n"); advance(&r,100);
+    assert(r.target[1]==10 && r.velocity[1]==10 && !r.target[0]);
+    input(&r,"M1M1 bench002 8 DISARM\n"); advance(&r,500);
+    assert(r.m.state==M1_OFF && !r.velocity[1] && !r.target[1]);
     puts("M1 motion: differential commands, admission, ACKs, stop feedback, timeout and failures passed");
 }
 int main(int argc,char **argv) {

@@ -1,8 +1,19 @@
 # Windows 單顆 M1／伺服馬達測試
 
 目的：先驗證 Windows → ST-LINK USB → NUCLEO-G474RE → CAN → 單顆 M1／馬達。
-使用者確認驅動器預設 CAN ID **1**、CAN baud **1 Mbps**。這個階段只接一顆 M1，不需要將另一顆改成 ID 2，也不需要先啟動 C2、AGX 或電池百分比流程。
-尚未連接或操作實體馬達；編譯／模擬通過不能當作實車已轉動。
+出廠預設 CAN ID **1**；2026-11-27 使用者提供的 A_HMI 畫面已確認這顆 M1 的 **09-19 數值與 Ram 都是 2**、09-22 = 4（**1 Mbps**）。以下命令因此明確指定 `--node 2`；工具預設值仍是 1，須依實機填寫。
+這個階段只接一顆 M1，不需要啟動 C2、AGX 或電池百分比流程。
+使用者已回報原廠 A_HMI 能讓這顆馬達轉動；**STM32 → CAN → M1 尚未經實機驗證**。編譯／模擬通過不能當作此路徑已讓馬達轉動。
+
+## 從 A_HMI 試轉切換到 STM32 CAN
+
+1. 在 A_HMI 先送 `JG / Data = 0`，確認實際速度為零，再關閉 STO 供電。保持馬達固定卸載／輪子架空；設定參數時保留驅動器通訊所需的電源。
+2. 用原廠設定軟體將 **01-11 改成 5（CiA402 CAN）**，按 `Ok`、主視窗的 `C / Configure`。寫入完成後關閉 M1 電源，再進行 CAN 接線與 STM32 燒錄；完成後依原廠要求重新上電，先保持 STO 未供電。保留已確認的馬達／編碼器參數。
+3. **09-19 保持 2、09-22 保持 4**。01-12 = 4 是先前 Speed / Multi-Drive Lite 的速度來源；運動韌體以 RAM 01-11 = 5 的讀回值作為使能條件。
+4. 本次截圖的 **09-32 是「STA LED 顯示選擇」**，不是通用 CANopen 文件另一版本的「RS485/CAN 選擇」；不要把文件中不同韌體版本的同號參數照抄到這台 M1。
+5. A_HMI 的 UART / RS232 Multi-Drive Lite 直連曾使用 **SubID 17**（英文 A_HMI 手冊第 21 頁）；這不會把 CAN node 改成 17。STM32 此次仍用 CAN node **2**。
+
+原廠已提供 STO1/STO2 外部 5～30 V 供電要求；使用者目前以 25 V 解除 STO。STO 與主電源必須保留可立即切斷的獨立手段，A_HMI 或此測試工具的停止命令不取代硬體斷能。STO 並非機械剎車。
 
 ## 接線及程式
 
@@ -11,6 +22,18 @@
 - M1 另接適合的馬達電源；NUCLEO 的 USB 不會供應伺服馬達電力。馬達及編碼器須已與 M1 配對／設定。
 - 馬達固定、卸載或輪子架空，測試時可立即切斷馬達電源；使能即可能產生保持扭矩。
 - 此測試不使用 A0 電池量測，不要把 48/54 V 接到 NUCLEO 的 A0、3V3、5V 或 VIN。
+
+NUCLEO-G474RE 的 MCU 雖有 FDCAN，板上仍需要外接 **CAN 收發器**；USB-to-UART 線與 MCP2515 SPI 控制器不能直接代替它。先確認模組型號，再依其 VCC、VIO、EN/STB 腳規格供電，不可猜測供電電壓。
+
+| 來源 | 目的 |
+| --- | --- |
+| NUCLEO PB9 / FDCAN1_TX | 收發器 TXD / D |
+| NUCLEO PB8 / FDCAN1_RX | 收發器 RXD / R |
+| 收發器 CANH | M1 CN6 pin 25 / CANH |
+| 收發器 CANL | M1 CN6 pin 23 / CANL |
+| NUCLEO 與非隔離收發器信號 GND | M1 CN6 pin 21 / GND |
+
+隔離收發器依其隔離側接線規格處理 GND。不得把 PB8/PB9 直接接 CANH/CANL。CAN 總線兩端各需 120 Ω 終端；在全部斷電、核對既有終端後，兩端並聯的 CANH-CANL 電阻約為 60 Ω，避免重複加裝。
 
 建置並用 STM32CubeProgrammer 燒錄 **運動版**（非只讀診斷版）：
 
@@ -22,26 +45,30 @@ python -m pip install pyserial
 python -m serial.tools.list_ports
 ```
 
-新版本 boot 訊息為 `M1M1 BOOT firmware=m1-motion-2 passive=1 bench=1`。COM7 是下列範例的佔位埠，須改成實際偵測到的埠；UART 是 115200，不是 CAN 的 1 Mbps。
+STM32CubeProgrammer 選 **ST-LINK / SWD → Connect → 開啟上述 HEX → Download / Verify → Reset / Run**。
+燒錄後板子上電仍為被動狀態，不會自行啟動馬達。這裡使用 GCC `-Motion` 建置產物；IAR 與未加 `-Motion` 的預設建置是另一個只讀診斷應用，不能用來試轉。
+
+新版本 boot 訊息為 `M1M1 BOOT firmware=m1-motion-2 passive=1 bench=1`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-27 檢查時只有 Prolific COM6、未偵測到 ST-LINK，因此不能沿用前一天的 COM3。UART 是 115200，不是 CAN 的 1 Mbps。
 不可同時讓其他串列工具或診斷 monitor 開啟此 COM 埠。
 
 ## 1. 先讀狀態，不使能也不轉動
 
 ```powershell
-python tools/m1_bench.py --port COM7
+python tools/m1_bench.py --port COM7 --node 2 --raw
 ```
 
-工具只對 ID 1 做 `INSPECT`，列出 RAM Control Mode、error register、statusword、mode display、實際速度、60A9、6096:1/2 與加減速設定。
+確認接線後恢復 M1 電源；只讀測試不要求啟用 STO。工具只對指定的 ID 2 做 `INSPECT`，列出 RAM Control Mode、error register、statusword、mode display、實際速度、60A9、6096:1/2 與加減速設定。
 成功會印 `PASS: STM32 read numeric CANopen objects from the selected M1.`，代表 USB／CAN／SDO 路徑確實有回覆。
 若出現 `unsupported`，先確認板上是新版運動韌體；若逾時，先查電源、CAN 接線／收發器、終端、ID 與 1 Mbps。
 
 ## 2. 零速使能，再確認停止／失能
 
 ```powershell
-python tools/m1_bench.py --port COM7 --enable
+python tools/m1_bench.py --port COM7 --node 2 --enable --raw
 ```
 
-讀回狀態合格後才進行 CiA402 使能：Control Mode 必須是 5（CiA402 CAN），驅動器無 fault、disabled 且速度為零。
+只有在馬達固定卸載、可立即獨立斷能且只讀通訊測試通過後，才恢復兩路 STO 供電並執行這一步。
+讀回狀態合格後才進行 CiA402 使能：Control Mode 必須是 5（CiA402 CAN），驅動器無 fault、disabled 且速度為零。若回報仍是 enabled 或其他狀態，先保留輸出檢查，不要強行跳過條件。
 工具沿用讀回的正值加減速設定，先寫零目標，再設定 PV mode = 3，走 Shutdown → Switch On → Enable Operation，確認狀態回授後失能。
 沒有自動清 fault、改 EEPROM、改 CAN ID 或改 Factor Group。零速測試不需要假設 raw = rpm；成功只表示驅動器回報已使能，不代表已看到馬達轉動。
 
@@ -51,10 +78,11 @@ python tools/m1_bench.py --port COM7 --enable
 
 ```powershell
 # 將下列佔位文字換成已確認的 N 或 N/D；沒有比例時，工具會拒絕轉動。
-python tools/m1_bench.py --port COM7 --run --confirmed-units-per-rpm "實機確認的N/D" --rpm 10 --seconds 1
+python tools/m1_bench.py --port COM7 --node 2 --run --confirmed-units-per-rpm "實機確認的N/D" --rpm 10 --seconds 1
+# 上一輪已確認停止與失能後，反向另跑一次：將 --rpm 10 改成 --rpm -10。
 ```
 
-只控制一顆驅動器，不送 node 2 的指令，也不使用 UGV 差速換算。
+只控制指定的那一顆驅動器，不要求另一個 node 回覆，也不使用 UGV 差速換算。此處每次 run 使用單一方向，先確認該輪已停止及失能，再另外測反方向。
 韌體限制為 ±10 motor rpm；ARM 完成後最多 2 秒便要求停止及失能，重複 RPM 命令不會延長期限，零速使能也會自動結束。實際停止時間依驅動器減速設定與回授判定。
 host 允許最長 1.5 秒的非零命令，預設 1 秒。非零命令若 500 ms 沒更新，會故障鎖住並盡力停止。
 工具要求看到非零實際速度回授，結束後確認零速及 disabled。只有目標 SDO ACK 不算馬達已動；仍需現場目視軸／輪子確實轉動。

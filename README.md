@@ -1,7 +1,8 @@
 # M1 CANopen / NUCLEO-G474RE
 
-For the first **Windows + one M1** test (default node 1 / CAN 1 Mbps), use the
+For the first **Windows + one M1** test (CAN 1 Mbps), use the
 [single-motor bench guide](docs/windows-single-motor-test.md) and `tools/m1_bench.py`.
+The observed drive was changed to node **2**; pass `--node 2` explicitly (tool default: 1).
 Read-only inspection and zero-speed enable can be tested before a nonzero run;
 the latter requires confirmed speed units and is limited to 10 motor rpm / 2 s.
 
