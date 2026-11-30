@@ -9,6 +9,7 @@
 #define COMMAND_MS 500u
 #define OPERATION_MS 3000u
 #define BENCH_MAX_MS 2000u
+#define MAX_VEHICLE_MPS 9.166667 /* 33 km/h, rounded to the six-decimal wire format. */
 #define CHECK_STANDSTILL_OR_DISABLED 2u
 static unsigned drive_count(const M1_Motion *m) { return m->bench?1u:(m->config.motor_count==4?4u:2u); }
 static int due(uint32_t now, uint32_t deadline) { return now-deadline<0x80000000u; }
@@ -191,7 +192,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-12 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-13 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -349,7 +350,7 @@ static void command(M1_Motion *m, const char *line) {
     }
     if(!strcmp(verb,"INFO") && !line[used]) {
         char info[180];
-        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-12 quad=1 streaming_feedback=1",session,seq);
+        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-13 quad=1 streaming_feedback=1 vehicle_speed_33kph=1",session,seq);
         output(m,info); ack_to(m,session,(uint32_t)seq,verb,"complete","capabilities"); return;
     }
     if((!strcmp(verb,"STOP") || !strcmp(verb,"DISARM") || !strcmp(verb,"ESTOP")) && !line[used]) {
@@ -480,7 +481,7 @@ static void command(M1_Motion *m, const char *line) {
         M1_DifferentialConfig geometry={0.739,0.220,0.220,10,10,m->config.limit_rpm,1,1,1};
         if(m->bench || m->state!=M1_READY || !all_ready(m)) { ack_to(m,session,(uint32_t)seq,verb,"rejected","not_ready"); return; }
         if(sscanf(line+used,"%lf %lf %c",&vx,&wz,&extra)!=2 || !isfinite(vx) || !isfinite(wz) ||
-            fabs(vx)>0.5 || fabs(wz)>1.0 || m1_differential_rpm(&geometry,vx,wz,&left,&right)!=M1_OK) {
+            fabs(vx)>MAX_VEHICLE_MPS || fabs(wz)>1.0 || m1_differential_rpm(&geometry,vx,wz,&left,&right)!=M1_OK) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_velocity"); return;
         }
         for(s=0;s<drive_count(m);++s)

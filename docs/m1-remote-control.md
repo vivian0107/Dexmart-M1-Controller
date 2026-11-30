@@ -1,5 +1,11 @@
 # M1：C2 Remote Control 至左右差速驅動
 
+## 正式手動測試速度：2026-11-30
+
+使用者指定最高 33 km/h，也就是 9.166666666666666 m/s；四顆馬達各自維持 4000 rpm 上限。`m1-motion-13` 將 MOVE 原本獨立的 0.5 m/s 接受上限改為 9.166667 m/s（六位小數通訊精度），保留 1 rad/s 的 MCU 轉向接受上限；正式 YAML 的手動轉向沿用 0.6 rad/s。INFO 新增 `vehicle_speed_33kph=1`，AGX 請求高於 0.5 m/s 時先確認此能力，舊韌體會在 CONFIG/ARM 前被拒絕。差速幾何、4000 rpm 夾限、SDO 回授、停止確認、400 ms 回授租期和 500 ms 命令 watchdog 維持原流程。
+
+本次使用者已明確同意最高 33 km/h 的手動測試電池例外；該設定在 codebase 的 `manual_test_mode` 與匹配安全策略綁定，原先架空 10 rpm 的設定保留。使用者要求不跑測試，本次只編譯韌體供更新，不宣告完成實車高速或停止驗證，也不自動燒錄、使能或移動馬達。
+
 ## 四輪更新：2026-11-30
 
 使用者已確認四顆 M1：左前1、右前2、左後3、右後4，均為 CiA402 CAN、1 Mbps。四輪連續遙控使用 `m1-motion-12`；原有 `CONFIG` 雙輪及 `BENCH_CONFIG` 單顆測試維持相容。以下舊雙輪參數表供既有配置參考，新車使用 codebase 的四輪 YAML 與 `docs/proposal/m1-four-wheel-commissioning.md`。
