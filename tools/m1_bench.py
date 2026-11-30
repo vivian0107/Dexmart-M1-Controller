@@ -205,6 +205,35 @@ def run_feedback(readbacks, expected):
     return values
 
 
+def read_u32(link, node, index, sub=0):
+    link.request(f"READ {node} {index} {sub} 4")
+    key = (index, sub)
+    if key in link.read_errors:
+        raise RuntimeError(f"read {index:04X}:{sub} aborted: 0x{link.read_errors[key]:08X}")
+    value, size = link.readbacks.get(key, (None, None))
+    if size != 4:
+        raise RuntimeError(f"missing readback: {index:04X}:{sub}")
+    return value
+
+
+def position_scale(link, node):
+    gear_num, gear_den, feed_num, feed_den = (
+        read_u32(link, node, index, sub)
+        for index, sub in ((0x6091, 1), (0x6091, 2), (0x6092, 1), (0x6092, 2)))
+    if min(gear_num, gear_den, feed_num, feed_den) <= 0:
+        raise RuntimeError("position scale requires nonzero 6091/6092 numerator and denominator")
+    return Fraction(feed_num * gear_den, feed_den * gear_num)
+
+
+def position_angle(start, end, units_per_motor_rev):
+    # Modular subtraction handles a 32-bit position counter crossing its sign
+    # boundary; the short bench run must stay within half the counter range.
+    delta = signed32((end - start) & 0xFFFFFFFF)
+    if abs(delta) == 0x80000000:
+        raise RuntimeError("ambiguous half-range position change")
+    return delta, float(Fraction(delta * 360) / units_per_motor_rev)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="ST-LINK VCP, for example COM7")
@@ -218,8 +247,11 @@ def main():
     parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
     parser.add_argument("--rpm", type=float, default=10)
     parser.add_argument("--seconds", type=float, default=1)
+    parser.add_argument("--measure-angle", action="store_true", help="with --run: read 6064 before/after and report motor angle from 6091/6092")
     parser.add_argument("--raw", action="store_true", help="print STM32 protocol lines")
     args = parser.parse_args()
+    if args.measure_angle and not args.run:
+        parser.error("--measure-angle requires --run")
     if not 1 <= args.node <= 127:
         parser.error("node must be 1..127")
     if not math.isfinite(args.rpm) or not 0 < abs(args.rpm) <= 10 or not math.isfinite(args.seconds) or not 0 < args.seconds <= 1.5:
@@ -271,6 +303,12 @@ def main():
                 raise RuntimeError("drive must be Control Mode 5, fault-free, disabled and stationary before enable")
             if any(p[k] <= 0 for k in ("accel", "decel", "quick", "si_velocity", "factor_num", "factor_den")):
                 raise RuntimeError("drive profile/unit settings are incomplete; check vendor setup")
+            if args.measure_angle:
+                units_per_rev = position_scale(link, args.node)
+                if units_per_rev >= 0x80000000:
+                    raise RuntimeError("position scale too large for unambiguous short-run angle measurement")
+                position_start = read_u32(link, args.node, 0x6064)
+                print(f"ANGLE_SCALE position_units_per_motor_rev={units_per_rev} source=6091,6092")
             num, den = (scale.numerator, scale.denominator) if args.run else (0, 0)
             link.request(f"BENCH_CONFIG {args.node} {num} {den} {p['accel']} {p['decel']} {p['quick']} {p['si_velocity']} {p['factor_num']} {p['factor_den']} {int(args.run)}")
             touched = True
@@ -303,6 +341,14 @@ def main():
             link.wait_state("off", before)
             touched = False
             print("PASS: zero-speed feedback and disabled state confirmed.")
+            if args.measure_angle:
+                # DISARM is confirmed before opening a new passive session.
+                # HELLO clears the MCU configuration, not the drive position.
+                link = BenchLink(port, args.raw)
+                link.request("HELLO")
+                position_end = read_u32(link, args.node, 0x6064)
+                delta, degrees = position_angle(position_start, position_end, units_per_rev)
+                print(f"ANGLE position_delta={delta} motor_deg={degrees:.3f} source=6064")
             if args.run and not observed:
                 raise RuntimeError("target accepted, but no nonzero actual-velocity feedback observed; see RUN target/demand/actual above")
             return 0

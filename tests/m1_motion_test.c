@@ -19,6 +19,8 @@ typedef struct {
     uint32_t now;
     uint16_t sw[2];
     int32_t target[2],velocity[2];
+    uint32_t position[2];
+    int64_t position_fraction[2];
     uint8_t mode[2],error[2],drop[2];
     uint8_t nmt[2];
     int mismatch,abort_target,abort_units,ignore_target,stuck,no_standstill_bit,stdio_mode;
@@ -95,7 +97,8 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x60a9: v=0xfd010300u; break;
             case 0x60a8: v=0xfd010000u; break;
             case 0x608f: case 0x6090: v=f->data[3]==1?10000:1; break;
-            case 0x6091: case 0x6092: v=1; break;
+            case 0x6091: v=1; break;
+            case 0x6092: v=f->data[3]==1?10000:1; break;
             case 0x6096: v=1; break;
             case 0x60ff: v=(uint32_t)r->target[node]; break;
             case 0x606b: v=r->nmt[node]==5?(uint32_t)r->target[node]:0; break;
@@ -113,6 +116,7 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x6061: v=r->mode[node]; size=1; break;
             case 0x1001: v=r->error[node]; size=1; break;
             case 0x606c: v=(uint32_t)r->velocity[node]; break;
+            case 0x6064: v=r->position[node]; break;
             default: assert(0);
         }
         answer.data[0]=(uint8_t)(0x43|((4-size)<<2)); put(answer.data+4,v);
@@ -126,6 +130,13 @@ static void advance(Rig *r,unsigned ms) {
         ++r->now;
         m1_motion_tick(&r->m,r->now);
         if(r->tail!=r->head) { M1_Frame f=r->queue[r->tail++%128]; reply(r,&f); }
+        { unsigned slot;
+          for(slot=0;slot<2;++slot) {
+              r->position_fraction[slot]+=r->velocity[slot];
+              r->position[slot]+=(uint32_t)(r->position_fraction[slot]/1000);
+              r->position_fraction[slot]%=1000;
+          }
+        }
     }
 }
 static void input(Rig *r,const char *s) { while(*s) m1_motion_input(&r->m,(uint8_t)*s++); }

@@ -2,6 +2,8 @@
 import os
 from contextlib import redirect_stdout
 import io
+from fractions import Fraction
+import re
 from pathlib import Path
 import select
 import subprocess
@@ -11,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from m1_bench import BenchLink, inspect_profile, unit_inventory, limit_inventory, run_feedback, main
+from m1_bench import BenchLink, inspect_profile, unit_inventory, limit_inventory, run_feedback, position_angle, main
 
 
 class SimulatorPort:
@@ -43,6 +45,8 @@ class SimulatorPort:
 
 
 def run(path):
+    assert position_angle(0x7FFFFFF0, 0x80000020, Fraction(10000)) == (48, 1.728)
+    assert position_angle(0x80000020, 0x7FFFFFF0, Fraction(10000)) == (-48, -1.728)
     port = SimulatorPort(path)
     try:
         link = BenchLink(port)
@@ -106,6 +110,24 @@ def run(path):
         print("Bench client + actual C engine: inspect, unit inventory, zero enable, bounded single-drive speed and disable passed")
     finally:
         port.close()
+
+    for rpm in (10, -10):
+        port = SimulatorPort(path)
+        try:
+            captured = io.StringIO()
+            args = ["m1_bench.py", "--port", "simulator", "--node", "2", "--run",
+                    "--confirmed-units-per-rpm", "500/3", "--rpm", str(rpm), "--seconds", "0.15", "--measure-angle"]
+            with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda *_a, **_kw: port)}), \
+                    patch.object(sys, "argv", args), redirect_stdout(captured):
+                assert main() == 0
+            log = captured.getvalue()
+            match = re.search(r"ANGLE position_delta=(-?\d+) motor_deg=(-?[\d.]+)", log)
+            assert match and int(match[1]) * rpm > 0 and 0 < float(match[2]) * (1 if rpm > 0 else -1) < 90
+            assert log.index("PASS: zero-speed feedback and disabled state confirmed.") < match.start()
+            assert "ANGLE_SCALE position_units_per_motor_rev=10000" in log
+        finally:
+            port.close()
+    print("Bench CLI: signed encoder angles measured after confirmed disable in both directions")
 
     port = SimulatorPort(path, "--stdio-stuck")
     try:
