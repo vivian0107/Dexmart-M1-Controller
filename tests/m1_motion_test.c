@@ -20,7 +20,7 @@ typedef struct {
     uint16_t sw[2];
     int32_t target[2],velocity[2];
     uint8_t mode[2],error[2],drop[2];
-    int mismatch,abort_target,stuck,stdio_mode;
+    int mismatch,abort_target,abort_units,stuck,stdio_mode;
     char log[65536]; size_t log_size;
 } Rig;
 static uint32_t value(const uint8_t *p) {
@@ -72,6 +72,9 @@ static void reply(Rig *r,const M1_Frame *f) {
         switch(index) {
             case 0x303d: v=r->mismatch?4:5; size=2; break;
             case 0x60a9: v=0xfd010300u; break;
+            case 0x60a8: v=0xfd010000u; break;
+            case 0x608f: case 0x6090: v=f->data[3]==1?10000:1; break;
+            case 0x6091: case 0x6092: v=1; break;
             case 0x6096: v=1; break;
             case 0x6083: case 0x6084: v=100; break;
             case 0x6085: v=200; break;
@@ -82,6 +85,7 @@ static void reply(Rig *r,const M1_Frame *f) {
             default: assert(0);
         }
         answer.data[0]=(uint8_t)(0x43|((4-size)<<2)); put(answer.data+4,v);
+        if(r->abort_units && index==0x6090) { answer.data[0]=0x80; put(answer.data+4,0x06020000); }
     }
     m1_motion_receive(&r->m,&answer,r->now);
 }
@@ -203,6 +207,18 @@ static void tests(void) {
     input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 BENCH_CONFIG 1 0 0 100 100 200 4244701952 1 1 0\n");
     input(&r,"M1M1 bench001 3 ARM\n"); advance(&r,2900);
     assert(r.enables==1 && r.m.state==M1_OFF && !r.target[0]);
+
+    /* Unit discovery stays read-only, including unsupported objects and timeouts. */
+    initialize(&r); r.one_node_only=2; r.drop[0]=1; r.abort_units=1;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 UNITS 2\n"); advance(&r,400);
+    assert(!r.writes && !r.enables && !r.m.configured && r.m.state==M1_OFF);
+    assert(strstr(r.log,"cmd=UNITS status=complete reason=inspected"));
+    assert(strstr(r.log,"READ_ERROR session=bench002 seq=2 index=24720 sub=1 abort=100794368"));
+    assert(strstr(r.log,"index=24722 sub=2 size=4 value=1")); /* Continues after abort. */
+    initialize(&r); r.one_node_only=2; r.drop[1]=1;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 UNITS 2\n"); advance(&r,500);
+    assert(!r.writes && !r.enables && !r.m.configured && r.m.state==M1_OFF);
+    assert(strstr(r.log,"cmd=UNITS status=failed reason=sdo_timeout"));
 
     /* The commissioned bench drive now has CAN node 2; UART SubID 17 is unrelated. */
     initialize(&r); r.one_node_only=2; r.drop[0]=1;

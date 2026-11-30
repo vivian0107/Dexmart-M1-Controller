@@ -3,6 +3,7 @@
 
 Default: reads only. --enable tests zero-speed enable/disable. --run additionally
 requires an explicitly confirmed raw-units-per-motor-rpm ratio. No EEPROM writes.
+--units additionally inventories Factor Group objects, without enabling the drive.
 """
 import argparse
 from fractions import Fraction
@@ -40,6 +41,7 @@ class BenchLink:
         self.sequence = 0
         self.buffer = bytearray()
         self.readbacks = {}
+        self.read_errors = {}
         self.state = None
         self.state_sequence = 0
         self.state_at = 0
@@ -72,6 +74,9 @@ class BenchLink:
     def request(self, command, timeout=3.5):
         self.sequence += 1
         seq, verb = self.sequence, command.split()[0]
+        if verb in {"INSPECT", "UNITS"}:
+            self.readbacks.clear()
+            self.read_errors.clear()
         self.port.write(f"M1M1 {self.session} {seq} {command}\n".encode("ascii"))
         deadline = time.monotonic() + timeout
         accepted = False
@@ -84,9 +89,11 @@ class BenchLink:
             f = fields(line)
             if f.get("session") != self.session or f.get("seq") != str(seq):
                 continue
-            if line.startswith("M1M1 READ ") and verb == "INSPECT":
+            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS"}:
                 index, sub, size, value = (int(f[k]) for k in ("index", "sub", "size", "value"))
                 self.readbacks[(index, sub)] = (value, size)
+            if line.startswith("M1M1 READ_ERROR ") and verb == "UNITS":
+                self.read_errors[(int(f["index"]), int(f["sub"]))] = int(f["abort"])
             if not line.startswith("M1M1 ACK ") or set(f) != {"session", "seq", "cmd", "status", "reason"} or f["cmd"] != verb:
                 continue
             status, reason = f["status"], f["reason"]
@@ -95,9 +102,9 @@ class BenchLink:
             elif status in {"failed", "rejected"}:
                 raise RuntimeError(f"{verb}: {status}/{reason}")
             elif status == "complete":
-                expected = {"HELLO": "session_open", "INSPECT": "inspected", "BENCH_CONFIG": "bench_configured",
+                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "BENCH_CONFIG": "bench_configured",
                             "ARM": "ready", "RPM": "targets_written", "DISARM": "standstill_feedback"}
-                if reason != expected.get(verb) or (verb in {"INSPECT", "ARM", "RPM", "DISARM"} and not accepted):
+                if reason != expected.get(verb) or (verb in {"INSPECT", "UNITS", "ARM", "RPM", "DISARM"} and not accepted):
                     continue
                 return
         raise RuntimeError(f"{verb}: acknowledgement timeout")
@@ -134,11 +141,29 @@ def inspect_profile(readbacks):
                 accel=get(0x6083), decel=get(0x6084), quick=get(0x6085))
 
 
+def unit_inventory(readbacks, read_errors):
+    expected = {(0x60A8, 0)} | {(index, sub) for index in range(0x608F, 0x6093) for sub in (1, 2)}
+    if set(readbacks) & set(read_errors) or set(readbacks) | set(read_errors) != expected:
+        raise RuntimeError("incomplete or inconsistent unit inventory")
+    result = {}
+    for index, sub in sorted(expected):
+        key = f"{index:04X}:{sub}"
+        if (index, sub) in read_errors:
+            result[key] = dict(abort=f"0x{read_errors[(index, sub)]:08X}")
+        else:
+            value, size = readbacks[(index, sub)]
+            if size != 4:
+                raise RuntimeError(f"invalid unit readback size: {key}")
+            result[key] = dict(value=value)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="ST-LINK VCP, for example COM7")
     parser.add_argument("--node", type=int, default=1)
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--units", action="store_true", help="read Factor Group objects; no enable or motion")
     action.add_argument("--enable", action="store_true", help="zero-speed enable/disable; motor may develop holding torque")
     action.add_argument("--run", action="store_true", help="short low-speed run, followed by confirmed disable")
     parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
@@ -168,6 +193,11 @@ def main():
             p = inspect_profile(link.readbacks)
             print(json.dumps(dict(node=args.node, can_bps=1000000, **p), indent=2))
             print("PASS: STM32 read numeric CANopen objects from the selected M1.")
+            if args.units:
+                link.request(f"UNITS {args.node}")
+                print(json.dumps(dict(unit_objects=unit_inventory(link.readbacks, link.read_errors)), indent=2))
+                print("Read-only unit inventory complete; raw units per motor rpm still require verification.")
+                return 0
             if not (args.enable or args.run):
                 return 0
             if p["control_mode"] != 5 or p["error"] or (p["statusword"] & 0x6F) != 0x40 or p["velocity_raw"]:

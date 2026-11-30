@@ -7,7 +7,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from m1_bench import BenchLink, inspect_profile
+from m1_bench import BenchLink, inspect_profile, unit_inventory
 
 
 class SimulatorPort:
@@ -39,6 +39,18 @@ def run(path):
         assert profile["control_mode"] == 5 and profile["error"] == 0
         assert profile["statusword"] & 0x6F == 0x40
         assert profile["si_velocity"] == 0xFD010300
+        link.request("UNITS 1")
+        units = unit_inventory(link.readbacks, link.read_errors)
+        assert len(units) == 9 and units["608F:1"]["value"] == 10000
+        assert units["6092:2"]["value"] == 1
+        unsupported = dict(link.readbacks)
+        del unsupported[(0x6090, 1)]
+        assert unit_inventory(unsupported, {(0x6090, 1): 0x06020000})["6090:1"] == {"abort": "0x06020000"}
+        try:
+            unit_inventory(unsupported, {})
+            raise AssertionError("missing unit object accepted")
+        except RuntimeError:
+            pass
         common = f"{profile['accel']} {profile['decel']} {profile['quick']} {profile['si_velocity']} {profile['factor_num']} {profile['factor_den']}"
         link.request(f"BENCH_CONFIG 1 0 0 {common} 0")
         before = link.state_sequence
@@ -70,7 +82,7 @@ def run(path):
         before = link.state_sequence
         link.request("DISARM")
         link.wait_state("off", before)
-        print("Bench client + actual C engine: inspect, zero enable, bounded single-drive speed and disable passed")
+        print("Bench client + actual C engine: inspect, unit inventory, zero enable, bounded single-drive speed and disable passed")
     finally:
         port.close()
 

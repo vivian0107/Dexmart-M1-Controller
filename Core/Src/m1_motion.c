@@ -169,7 +169,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-2 passive=1 bench=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-3 passive=1 bench=1 units=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -221,6 +221,14 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
     if(now-m->sent_at>=SDO_MS) { m1_motion_tick(m,now); return; }
     result=m1_sdo_reply(f,m->config.nodes[o->node],o->index,o->sub,o->write,&reply);
     if(result==M1_UNRELATED_FRAME) return;
+    /* Optional Factor Group objects vary with drive firmware. Record an
+     * explicit abort and continue this read-only inventory, never invent data. */
+    if(result==M1_SDO_ABORT && m->inspecting && !strcmp(m->verb,"UNITS")) {
+        char line[200];
+        snprintf(line,sizeof(line),"M1M1 READ_ERROR session=%s seq=%lu index=%u sub=%u abort=%lu",
+            m->session,(unsigned long)m->operation_sequence,o->index,o->sub,(unsigned long)reply.abort_code);
+        output(m,line); m->pending=0; m->quiet_until=now+2; ++m->cursor; return;
+    }
     if(result!=M1_OK || (!o->write && reply.size!=o->size)) {
         if(m->operation || m->state==M1_READY) fail(m,result==M1_SDO_ABORT?"sdo_abort":"bad_sdo");
         else { m->nodes[o->node].valid=0; cancel_pending(m); }
@@ -309,7 +317,7 @@ static void command(M1_Motion *m, const char *line) {
         stop(m,(uint32_t)seq,verb,strcmp(verb,"STOP")!=0 || m->state!=M1_READY); return;
     }
     if(m->operation) { ack_to(m,session,(uint32_t)seq,verb,"rejected","busy"); return; }
-    if(!strcmp(verb,"INSPECT")) {
+    if(!strcmp(verb,"INSPECT") || !strcmp(verb,"UNITS")) {
         unsigned node;
         static const M1_MotionOp reads[]={
             {0x303d,0,0x0b,2,0,0,0,0},{0x1001,0,0,1,0,0,0,0},
@@ -317,14 +325,23 @@ static void command(M1_Motion *m, const char *line) {
             {0x60a9,0,0,4,0,0,0,0},{0x6096,0,1,4,0,0,0,0},{0x6096,0,2,4,0,0,0,0},
             {0x6083,0,0,4,0,0,0,0},{0x6084,0,0,4,0,0,0,0},{0x6085,0,0,4,0,0,0,0}
         };
+        static const M1_MotionOp units[]={
+            {0x60a8,0,0,4,0,0,0,0},
+            {0x608f,0,1,4,0,0,0,0},{0x608f,0,2,4,0,0,0,0},
+            {0x6090,0,1,4,0,0,0,0},{0x6090,0,2,4,0,0,0,0},
+            {0x6091,0,1,4,0,0,0,0},{0x6091,0,2,4,0,0,0,0},
+            {0x6092,0,1,4,0,0,0,0},{0x6092,0,2,4,0,0,0,0}
+        };
+        const int query_units=!strcmp(verb,"UNITS");
         if(m->configured || m->state!=M1_OFF || !m->link_ok ||
             sscanf(line+used,"%u %c",&node,&extra)!=1 || node<1 || node>127) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_inspection"); return;
         }
         cancel_pending(m); memset(&m->config,0,sizeof(m->config)); memset(m->nodes,0,sizeof(m->nodes));
         m->config.nodes[0]=(uint8_t)node; m->bench=1; m->inspecting=1; m->configured=1;
-        begin(m,(uint32_t)seq,verb); memcpy(m->ops,reads,sizeof(reads));
-        m->count=sizeof(reads)/sizeof(reads[0]); return;
+        begin(m,(uint32_t)seq,verb);
+        memcpy(m->ops,query_units?units:reads,query_units?sizeof(units):sizeof(reads));
+        m->count=query_units?sizeof(units)/sizeof(units[0]):sizeof(reads)/sizeof(reads[0]); return;
     }
     if(!strcmp(verb,"BENCH_CONFIG")) {
         M1_MotionConfig c; unsigned node; int verified;
