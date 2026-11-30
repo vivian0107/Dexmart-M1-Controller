@@ -178,7 +178,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-6 passive=1 bench=1 units=1 limits=1 nmt=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-7 passive=1 bench=1 units=1 limits=1 nmt=1 read=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -337,8 +337,8 @@ static void command(M1_Motion *m, const char *line) {
         stop(m,(uint32_t)seq,verb,strcmp(verb,"STOP")!=0 || m->state!=M1_READY); return;
     }
     if(m->operation) { ack_to(m,session,(uint32_t)seq,verb,"rejected","busy"); return; }
-    if(!strcmp(verb,"INSPECT") || !strcmp(verb,"UNITS") || !strcmp(verb,"LIMITS")) {
-        unsigned node;
+    if(!strcmp(verb,"INSPECT") || !strcmp(verb,"UNITS") || !strcmp(verb,"LIMITS") || !strcmp(verb,"READ")) {
+        unsigned node,index=0,sub=0,size=0;
         static const M1_MotionOp reads[]={
             {0x303d,0,0x0b,2,0,0,0,0},{0x1001,0,0,1,0,0,0,0},
             {0x6041,0,0,2,0,0,0,0},{0x6061,0,0,1,0,0,0,0},{0x606c,0,0,4,0,0,0,0},
@@ -361,13 +361,17 @@ static void command(M1_Motion *m, const char *line) {
         };
         const int query_units=!strcmp(verb,"UNITS");
         const int query_limits=!strcmp(verb,"LIMITS");
+        const int query_read=!strcmp(verb,"READ");
         if(m->configured || m->state!=M1_OFF || !m->link_ok ||
-            sscanf(line+used,"%u %c",&node,&extra)!=1 || node<1 || node>127) {
+            (query_read?sscanf(line+used,"%u %u %u %u %c",&node,&index,&sub,&size,&extra)!=4:
+                        sscanf(line+used,"%u %c",&node,&extra)!=1) || node<1 || node>127 ||
+            (query_read && (!index || index>0xffffu || sub>255 || (size!=1 && size!=2 && size!=4)))) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_inspection"); return;
         }
         cancel_pending(m); memset(&m->config,0,sizeof(m->config)); memset(m->nodes,0,sizeof(m->nodes));
         m->config.nodes[0]=(uint8_t)node; m->bench=1; m->inspecting=1; m->configured=1;
         begin(m,(uint32_t)seq,verb);
+        if(query_read) { add(m,0,(uint16_t)index,(uint8_t)sub,(uint8_t)size,0,0,0,0); return; }
         memcpy(m->ops,query_limits?limits:query_units?units:reads,
             query_limits?sizeof(limits):query_units?sizeof(units):sizeof(reads));
         m->count=query_limits?sizeof(limits)/sizeof(limits[0]):query_units?sizeof(units)/sizeof(units[0]):sizeof(reads)/sizeof(reads[0]); return;

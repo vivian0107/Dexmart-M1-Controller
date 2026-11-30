@@ -33,6 +33,16 @@ def fields(line):
     return result
 
 
+def read_object(text):
+    try:
+        index, sub, size = (int(part, 0) for part in text.split(":"))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("expected INDEX:SUB:SIZE, e.g. 0x1401:1:4") from error
+    if not 1 <= index <= 0xFFFF or not 0 <= sub <= 255 or size not in (1, 2, 4):
+        raise argparse.ArgumentTypeError("index 1..0xFFFF, sub 0..255, size 1/2/4 only")
+    return index, sub, size
+
+
 class BenchLink:
     def __init__(self, port, raw=False):
         self.port = port
@@ -74,7 +84,7 @@ class BenchLink:
     def request(self, command, timeout=3.5):
         self.sequence += 1
         seq, verb = self.sequence, command.split()[0]
-        if verb in {"INSPECT", "UNITS", "LIMITS"}:
+        if verb in {"INSPECT", "UNITS", "LIMITS", "READ"}:
             self.readbacks.clear()
             self.read_errors.clear()
         self.port.write(f"M1M1 {self.session} {seq} {command}\n".encode("ascii"))
@@ -89,10 +99,10 @@ class BenchLink:
             f = fields(line)
             if f.get("session") != self.session or f.get("seq") != str(seq):
                 continue
-            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS", "LIMITS", "RPM"}:
+            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS", "LIMITS", "READ", "RPM"}:
                 index, sub, size, value = (int(f[k]) for k in ("index", "sub", "size", "value"))
                 self.readbacks[(index, sub)] = (value, size)
-            if line.startswith("M1M1 READ_ERROR ") and verb in {"UNITS", "LIMITS"}:
+            if line.startswith("M1M1 READ_ERROR ") and verb in {"UNITS", "LIMITS", "READ"}:
                 self.read_errors[(int(f["index"]), int(f["sub"]))] = int(f["abort"])
             if not line.startswith("M1M1 ACK ") or set(f) != {"session", "seq", "cmd", "status", "reason"} or f["cmd"] != verb:
                 continue
@@ -102,9 +112,9 @@ class BenchLink:
             elif status in {"failed", "rejected"}:
                 raise RuntimeError(f"{verb}: {status}/{reason}")
             elif status == "complete":
-                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "LIMITS": "inspected", "BENCH_CONFIG": "bench_configured",
+                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "LIMITS": "inspected", "READ": "inspected", "BENCH_CONFIG": "bench_configured",
                             "ARM": "ready", "RPM": "targets_written", "DISARM": "standstill_feedback"}
-                if reason != expected.get(verb) or (verb in {"INSPECT", "UNITS", "LIMITS", "ARM", "RPM", "DISARM"} and not accepted):
+                if reason != expected.get(verb) or (verb in {"INSPECT", "UNITS", "LIMITS", "READ", "ARM", "RPM", "DISARM"} and not accepted):
                     continue
                 return
         raise RuntimeError(f"{verb}: acknowledgement timeout")
@@ -202,6 +212,7 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--units", action="store_true", help="read Factor Group objects; no enable or motion")
     action.add_argument("--limits", action="store_true", help="read speed limits and control settings; no enable or motion")
+    action.add_argument("--read-object", action="append", type=read_object, help="read INDEX:SUB:SIZE while disabled; repeatable; no writes")
     action.add_argument("--enable", action="store_true", help="zero-speed enable/disable; motor may develop holding torque")
     action.add_argument("--run", action="store_true", help="short low-speed run, followed by confirmed disable")
     parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
@@ -231,6 +242,19 @@ def main():
             p = inspect_profile(link.readbacks)
             print(json.dumps(dict(node=args.node, can_bps=1000000, **p), indent=2))
             print("PASS: STM32 read numeric CANopen objects from the selected M1.")
+            if args.read_object:
+                for index, sub, size in args.read_object:
+                    link.request(f"READ {args.node} {index} {sub} {size}")
+                    key = (index, sub)
+                    if key in link.read_errors:
+                        result = dict(abort=f"0x{link.read_errors[key]:08X}")
+                    elif link.readbacks.get(key, (None, None))[1] == size:
+                        result = dict(value=link.readbacks[key][0])
+                    else:
+                        raise RuntimeError(f"missing readback for {index:04X}:{sub}")
+                    print(json.dumps(dict(object=f"{index:04X}:{sub}", **result)))
+                print("Read-only object query complete.")
+                return 0
             if args.units:
                 link.request(f"UNITS {args.node}")
                 print(json.dumps(dict(unit_objects=unit_inventory(link.readbacks, link.read_errors)), indent=2))

@@ -253,6 +253,11 @@ static void tests(void) {
     assert(!r.writes && !r.enables && !r.m.configured && r.m.state==M1_OFF);
     assert(strstr(r.log,"cmd=LIMITS status=complete reason=inspected"));
     assert(strstr(r.log,"index=24703 sub=0 size=4 value=500000"));
+    input(&r,"M1M1 bench002 3 READ 2 24703 0 4\n"); advance(&r,400);
+    assert(!r.writes && !r.enables && !r.m.configured);
+    assert(strstr(r.log,"cmd=READ status=complete reason=inspected"));
+    input(&r,"M1M1 bench002 4 READ 2 24703 0 0\n");
+    assert(strstr(r.log,"cmd=READ status=rejected reason=invalid_inspection"));
 
     /* The commissioned bench drive now has CAN node 2; UART SubID 17 is unrelated. */
     initialize(&r); r.one_node_only=2; r.drop[0]=1;

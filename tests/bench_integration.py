@@ -68,6 +68,8 @@ def run(path):
         limits = limit_inventory(link.readbacks, link.read_errors)
         assert limits["max_profile_velocity"] == 500000 and limits["ram_speed_lower"] == 85
         assert limits["producer_heartbeat_ms"] == 0
+        link.request("READ 1 24703 0 4")
+        assert link.readbacks == {(0x607F, 0): (500000, 4)}
         common = f"{profile['accel']} {profile['decel']} {profile['quick']} {profile['si_velocity']} {profile['factor_num']} {profile['factor_den']}"
         link.request(f"BENCH_CONFIG 1 0 0 {common} 0")
         before = link.state_sequence

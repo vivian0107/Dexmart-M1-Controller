@@ -121,6 +121,24 @@ python tools/m1_bench.py --port COM3 --node 2 --limits --raw
 
 本版已完成六項自動測試、CubeIDE Debug 原生建置（0 errors / 0 warnings）、ST-LINK 下載與 verify。實機 COM3/node 2 的 `--enable` 也已通過：日誌包含指定 node 2 的 NMT Start、零速 Operation Enabled、確認失能及 NMT Pre-operational；非零速度仍待現場測試。
 
+### NMT 後仍為零：先排除最低速量化邊界
+
+加入 NMT 的現場測試仍是 `target_raw = 166`、`demand_raw = 0`、`actual_raw = 0`，故尚未證實 NMT 是原因。`m1-motion-7` 增加失能時的單一 expedited SDO 只讀查詢，可重複指定物件，供現場核對設定；不開放任意寫入或運動訊框：
+
+```powershell
+python tools/m1_bench.py --port COM3 --node 2 --read-object 0x1401:1:4 --read-object 0x1601:1:4 --raw
+```
+
+2026-11-30 直接查詢實機得到：`1400:1 = 0x202`、`1401:1 = 0x302`，兩者 transmission type 均為 `0xFE`；`1600 = [60400010, 60600008, 607A0020]`、`1601 = [60FF0020, 60810020]`；RAM 09-26、09-28 均為 0。這確認目前的 CAN PDO 格式及非同步觸發與手冊一致，不等於已證實必須透過 PDO 才能運動；本次尚未更改速度傳輸方式。
+
+原廠 `M01VDU1_V0400_Note_CH.ddi2` 將內部目標、當前目標與實際轉速監看定義為整數 RPM。先前 `1 rpm` 經主機向零量化成 `166 raw`，依推導比例只相當於 `0.996 rpm`；若 M1 內部再次轉成整數 RPM，可能變成 0。監看格式不能證明韌體採何種取整算法，這是待驗證的量化假設。先以 `3 rpm = 500 raw` 的整數邊界測試，其他參數保持相同：
+
+```powershell
+python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 500/3 --rpm 3 --seconds 1 --raw
+```
+
+需保持馬達固定卸載／輪子架空與可立即切斷 STO 的測試條件。依比例預期約 18 度馬達軸轉量，不含加減速；仍要以 demand／actual、確認失能及現場目視結果判定，不預先宣稱已通過。
+
 60FF 的單位由驅動器設定決定，手冊未保證是 rpm。需要從實機／原廠確認 `raw = motor_rpm × N/D`，不可將模擬測試的 1/1 當成實機值。
 
 ```powershell
