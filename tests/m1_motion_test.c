@@ -240,6 +240,33 @@ static void tests(void) {
     assert(r.m.state==M1_OFF && !r.velocity[0]);
     assert(strstr(r.log,"cmd=BENCH_END status=complete reason=standstill_feedback"));
 
+    /* A higher single-motor ceiling needs an explicit disabled-state command.
+     * The hard 100 rpm ceiling and absolute run deadline remain independent. */
+    initialize(&r); r.one_node_only=1; r.drop[1]=1;
+    input(&r,"M1M1 fasttest 1 HELLO\nM1M1 fasttest 2 BENCH_CONFIG 1 1 1 100 100 200 4244701952 1 1 1\n");
+    assert(r.m.config.limit_rpm==10);
+    input(&r,"M1M1 fasttest 3 BENCH_LIMIT 101\nM1M1 fasttest 4 BENCH_LIMIT nan\nM1M1 fasttest 5 BENCH_LIMIT 100 junk\n");
+    assert(r.m.config.limit_rpm==10);
+    input(&r,"M1M1 fasttest 6 BENCH_LIMIT 100\n");
+    assert(r.m.config.limit_rpm==100 && !r.enables && !r.writes);
+    input(&r,"M1M1 fasttest 7 ARM\n"); advance(&r,400);
+    assert(r.m.state==M1_READY);
+    input(&r,"M1M1 fasttest 8 BENCH_LIMIT 30\n");
+    assert(r.m.config.limit_rpm==100 && strstr(r.log,"seq=8 cmd=BENCH_LIMIT status=rejected"));
+    input(&r,"M1M1 fasttest 9 RPM 101\n"); assert(!r.target[0]);
+    for(n=0;n<23;++n) {
+        char command[80];
+        snprintf(command,sizeof(command),"M1M1 fasttest %u RPM -100\n",10+n);
+        input(&r,command); advance(&r,100);
+        if(n==0) assert(r.target[0]==-100 && r.velocity[0]==-100);
+    }
+    advance(&r,500);
+    assert(r.m.state==M1_OFF && !r.velocity[0]);
+    assert(strstr(r.log,"cmd=BENCH_END status=complete reason=standstill_feedback"));
+    input(&r,"M1M1 resettest 1 HELLO\n"); advance(&r,500);
+    input(&r,"M1M1 resettest 2 BENCH_CONFIG 1 0 0 100 100 200 4244701952 1 1 0\nM1M1 resettest 3 BENCH_LIMIT 100\n");
+    assert(r.m.config.limit_rpm==10 && strstr(r.log,"cmd=BENCH_LIMIT status=rejected"));
+
     initialize(&r); r.one_node_only=1; r.drop[0]=1;
     input(&r,"M1M1 bench001 1 HELLO\nM1M1 bench001 2 INSPECT 1\n"); advance(&r,500);
     assert(!r.writes && !r.enables && !r.m.configured);

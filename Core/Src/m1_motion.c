@@ -180,7 +180,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-8 passive=1 bench=1 units=1 limits=1 nmt=1 read=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-9 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -416,6 +416,15 @@ static void command(M1_Motion *m, const char *line) {
         ack_to(m,session,(uint32_t)seq,verb,"complete","configured"); return;
     }
     if(!m->configured || !m->link_ok) { ack_to(m,session,(uint32_t)seq,verb,"rejected","not_configured"); return; }
+    if(!strcmp(verb,"BENCH_LIMIT")) {
+        double limit;
+        if(!m->bench || !m->config.commissioned || m->state!=M1_OFF ||
+            sscanf(line+used,"%lf %c",&limit,&extra)!=1 || !isfinite(limit) || limit<10 || limit>100) {
+            ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_bench_limit"); return;
+        }
+        m->config.limit_rpm=limit;
+        ack_to(m,session,(uint32_t)seq,verb,"complete","bench_limit_set"); return;
+    }
     if(!strcmp(verb,"ARM") && !line[used]) {
         if(m->state!=M1_OFF) { ack_to(m,session,(uint32_t)seq,verb,"rejected","disarm_required"); return; }
         arm(m,(uint32_t)seq); return;
@@ -426,8 +435,8 @@ static void command(M1_Motion *m, const char *line) {
         if(!m->bench || !m->config.commissioned || m->state!=M1_READY || !all_ready(m)) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","bench_units_or_ready_required"); return;
         }
-        if(sscanf(line+used,"%lf %c",&rpm,&extra)!=1 || !isfinite(rpm) || fabs(rpm)>10 ||
-            m1_rpm_to_raw(&scale,rpm,10,&raw)!=M1_OK || (rpm!=0 && !raw)) {
+        if(sscanf(line+used,"%lf %c",&rpm,&extra)!=1 || !isfinite(rpm) || fabs(rpm)>m->config.limit_rpm ||
+            m1_rpm_to_raw(&scale,rpm,m->config.limit_rpm,&raw)!=M1_OK || (rpm!=0 && !raw)) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_bench_rpm"); return;
         }
         begin(m,(uint32_t)seq,verb); m->command_at=m->now; m->moving=(uint8_t)(rpm!=0);

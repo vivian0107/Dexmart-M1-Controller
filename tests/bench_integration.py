@@ -1,6 +1,6 @@
 """Run the Windows bench client's protocol against the actual portable C engine."""
 import os
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 import io
 from fractions import Fraction
 import re
@@ -45,6 +45,17 @@ class SimulatorPort:
 
 
 def run(path):
+    # Invalid speeds must fail before opening a serial port or sending ARM.
+    for options in (["--rpm", "30"], ["--bench-max-rpm", "101"],
+                    ["--bench-max-rpm", "nan"], ["--bench-max-rpm", "30", "--rpm", "31"]):
+        args = ["m1_bench.py", "--port", "simulator", "--run", "--confirmed-units-per-rpm", "500/3", *options]
+        with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("serial opened")))}), \
+                patch.object(sys, "argv", args), redirect_stderr(io.StringIO()):
+            try:
+                main()
+                raise AssertionError("invalid bench speed accepted")
+            except SystemExit as error:
+                assert error.code == 2
     scale = Fraction(500, 3)
     sample = dict(target_raw=1666, demand_raw=1500, actual_raw=1166)
     assert format_run_feedback(sample, scale).startswith("RUN actual_rpm=6.996 ")
@@ -118,18 +129,20 @@ def run(path):
     finally:
         port.close()
 
-    for rpm in (10, -10):
+    for rpm in (10, -10, 30, -100):
         port = SimulatorPort(path)
         try:
             captured = io.StringIO()
             args = ["m1_bench.py", "--port", "simulator", "--node", "2", "--run",
                     "--confirmed-units-per-rpm", "500/3", "--rpm", str(rpm), "--seconds", "0.15", "--measure-angle"]
+            if abs(rpm) > 10:
+                args.extend(["--bench-max-rpm", str(abs(rpm))])
             with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda *_a, **_kw: port)}), \
                     patch.object(sys, "argv", args), redirect_stdout(captured):
                 assert main() == 0
             log = captured.getvalue()
             match = re.search(r"ANGLE position_delta=(-?\d+) motor_deg=(-?[\d.]+)", log)
-            assert match and int(match[1]) * rpm > 0 and 0 < float(match[2]) * (1 if rpm > 0 else -1) < 90
+            assert match and int(match[1]) * rpm > 0 and 0 < float(match[2]) * (1 if rpm > 0 else -1) < 9 * abs(rpm)
             assert log.index("PASS: zero-speed feedback and disabled state confirmed.") < match.start()
             assert "ANGLE_SCALE position_units_per_motor_rev=10000" in log
             speeds = [float(value) for value in re.findall(r"RUN actual_rpm=(-?[\d.]+)", log)]

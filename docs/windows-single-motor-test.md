@@ -3,7 +3,7 @@
 目的：先驗證 Windows → ST-LINK USB → NUCLEO-G474RE → CAN → 單顆 M1／馬達。
 出廠預設 CAN ID **1**；2026-11-27 使用者提供的 A_HMI 畫面已確認這顆 M1 的 **09-19 數值與 Ram 都是 2**、09-22 = 4（**1 Mbps**）。以下命令因此明確指定 `--node 2`；工具預設值仍是 1，須依實機填寫。
 這個階段只接一顆 M1，不需要啟動 C2、AGX 或電池百分比流程。
-使用者已回報原廠 A_HMI 能讓這顆馬達轉動；**STM32 → CAN → M1 尚未經實機驗證**。編譯／模擬通過不能當作此路徑已讓馬達轉動。
+2026-11-30 舊 M1 已完成 STM32 CAN 正反向 10 rpm 短轉、速度／位置回授與停轉失能。換上另一台 M1 時須重新讀回單位及馬達匹配設定；新增的較高速度測試尚未經實機驗證。
 
 ## 從 A_HMI 試轉切換到 STM32 CAN
 
@@ -51,7 +51,7 @@ STM32CubeProgrammer 選 **ST-LINK / SWD → Connect → 開啟上述 HEX → Dow
 燒錄後板子上電仍為被動狀態，不會自行啟動馬達。若停在 debugger 的 main 中斷點，須 Resume 才開始接受串列命令。
 CubeMX 再生會改寫 `.cproject`；再次執行上述設定工具。工具恢復的是 Git 中既有的 ADC 依賴，不修改馬達參數，也不會燒錄或啟動馬達。
 
-新版本 boot 訊息為 `M1M1 BOOT firmware=m1-motion-2 passive=1 bench=1`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-27 檢查時只有 Prolific COM6、未偵測到 ST-LINK，因此不能沿用前一天的 COM3。UART 是 115200，不是 CAN 的 1 Mbps。
+新版本 boot 訊息包含 `firmware=m1-motion-9` 與 `bench_limit=1`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-30 單顆實測使用 COM3，重新插接後仍應確認實際埠號。UART 是 115200，不是 CAN 的 1 Mbps。
 不可同時讓其他串列工具或診斷 monitor 開啟此 COM 埠。
 
 ## 1. 先讀狀態，不使能也不轉動
@@ -194,3 +194,16 @@ CAN 斷線或 MCU 完全掛住時，軟體無法保證停止指令送達，須�
 
 依序記錄「通訊 PASS」「零速使能 PASS」「非零回授與目視轉動」「零速／失能 PASS」。任一失敗先保留輸出，不要一直重試啟動。
 單顆測試通過之後，再處理左右節點配置與 C2 → codebase → STM32 的完整 UGV 整合。
+
+
+## 固定空載馬達：提高單顆測試速度
+
+`m1-motion-9` 新增明確指定的測試上限；預設仍是 10 motor rpm。Python 與 STM32 都必須更新。此模式用於已固定、沒有車輪或負載的單顆馬達；先完成新 M1 的單位核對及 10 rpm 正反轉、停止確認，再依序測 30、60、100 motor rpm，每次 1 秒，確認停止後才進行下一次。
+
+```powershell
+python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 500/3 --bench-max-rpm 30 --rpm 30 --seconds 1 --measure-angle
+```
+
+上例比例只適用於已核對為原先 `500/3` 的控制器。30 rpm 為馬達軸每秒半圈；100 rpm 為每秒約 1.67 圈。反轉時使用負的 `--rpm`，`--bench-max-rpm` 保持正值。下一階段須同時調整上限及目標，例如 `--bench-max-rpm 60 --rpm 60`。不變更加減速設定、正式雙輪 CONFIG、主機失聯 watchdog、確認零速／失能流程或馬達參數。
+
+額外的 `BENCH_LIMIT <10..100>` 只在 BENCH_CONFIG 完成、已提供速度比例且尚未 ARM 的 OFF 狀態可用。兩端均檢查指定上限，STM32 硬上限 100 rpm；新 session／重新 BENCH_CONFIG 不沿用較高上限。舊韌體會拒絕這個新命令，Python 不會繞過拒絕去使能。單次 Python 仍至多 1.5 秒，STM32 自 ARM 起 2 秒的獨立期限不延長，500 ms 非零命令 watchdog 保留。較高轉速的實際停車時間仍需現場驗證；CAN 中斷時軟體不能保證把停止指令送進 M1，測試時仍須能立即切斷 STO 或主電源。

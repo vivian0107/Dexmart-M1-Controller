@@ -112,7 +112,7 @@ class BenchLink:
             elif status in {"failed", "rejected"}:
                 raise RuntimeError(f"{verb}: {status}/{reason}")
             elif status == "complete":
-                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "LIMITS": "inspected", "READ": "inspected", "BENCH_CONFIG": "bench_configured",
+                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "LIMITS": "inspected", "READ": "inspected", "BENCH_CONFIG": "bench_configured", "BENCH_LIMIT": "bench_limit_set",
                             "ARM": "ready", "RPM": "targets_written", "DISARM": "standstill_feedback"}
                 if reason != expected.get(verb) or (verb in {"INSPECT", "UNITS", "LIMITS", "READ", "ARM", "RPM", "DISARM"} and not accepted):
                     continue
@@ -251,6 +251,8 @@ def main():
     action.add_argument("--run", action="store_true", help="short low-speed run, followed by confirmed disable")
     parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
     parser.add_argument("--rpm", type=float, default=10)
+    parser.add_argument("--bench-max-rpm", type=float, default=10,
+                        help="explicit single-motor test ceiling, 10..100 motor rpm; above 10 requires m1-motion-9 firmware")
     parser.add_argument("--seconds", type=float, default=1)
     parser.add_argument("--measure-angle", action="store_true", help="with --run: read 6064 before/after and report motor angle from 6091/6092")
     parser.add_argument("--raw", action="store_true", help="print STM32 protocol lines")
@@ -259,8 +261,12 @@ def main():
         parser.error("--measure-angle requires --run")
     if not 1 <= args.node <= 127:
         parser.error("node must be 1..127")
-    if not math.isfinite(args.rpm) or not 0 < abs(args.rpm) <= 10 or not math.isfinite(args.seconds) or not 0 < args.seconds <= 1.5:
-        parser.error("bench limit: nonzero rpm within +/-10 and duration within (0,1.5] seconds")
+    if not math.isfinite(args.bench_max_rpm) or not 10 <= args.bench_max_rpm <= 100:
+        parser.error("--bench-max-rpm must be within 10..100 motor rpm")
+    if args.bench_max_rpm != 10 and not args.run:
+        parser.error("--bench-max-rpm above 10 requires --run")
+    if not math.isfinite(args.rpm) or not 0 < abs(args.rpm) <= args.bench_max_rpm or not math.isfinite(args.seconds) or not 0 < args.seconds <= 1.5:
+        parser.error("bench limit: nonzero rpm within +/-bench-max-rpm (default 10) and duration within (0,1.5] seconds")
     scale = args.confirmed_units_per_rpm
     if args.run and (scale is None or scale <= 0 or max(scale.numerator, scale.denominator) > 0xFFFFFFFF):
         parser.error("--run requires --confirmed-units-per-rpm N/D from actual drive settings/measurement")
@@ -317,6 +323,10 @@ def main():
             num, den = (scale.numerator, scale.denominator) if args.run else (0, 0)
             link.request(f"BENCH_CONFIG {args.node} {num} {den} {p['accel']} {p['decel']} {p['quick']} {p['si_velocity']} {p['factor_num']} {p['factor_den']} {int(args.run)}")
             touched = True
+            if args.bench_max_rpm > 10:
+                # Old firmware rejects this command before ARM; do not silently
+                # bypass its 10 rpm limit or fall back to production CONFIG.
+                link.request(f"BENCH_LIMIT {args.bench_max_rpm:g}")
             before = link.state_sequence
             link.request("ARM")
             link.wait_state("ready", before)
