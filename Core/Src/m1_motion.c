@@ -9,6 +9,7 @@
 #define COMMAND_MS 500u
 #define OPERATION_MS 3000u
 #define BENCH_MAX_MS 2000u
+#define CHECK_STANDSTILL_OR_DISABLED 2u
 static unsigned drive_count(const M1_Motion *m) { return m->bench?1u:2u; }
 static int due(uint32_t now, uint32_t deadline) { return now-deadline<0x80000000u; }
 static const char *state_name(M1_MotionState s) {
@@ -139,10 +140,11 @@ static void stop(M1_Motion *m, uint32_t seq, const char *verb, int disable) {
     m->stopping_disable=(uint8_t)disable;
     pair_write(m,0x60ff,0,4);
     if(disable) pair_write(m,0x6040,M1_CW_QUICK_STOP,2);
-    /* Reported standstill: require both feedback values after the zero writes.
-     * This is drive feedback, not an independent physical safety measurement. */
+    /* PV bit 12 can be clear once M1 is already disabled (e.g. 0x0340).
+     * Accept that state here, but still require a new zero-velocity read and
+     * the final disabled-state readback below. Disabled alone is not rest. */
     for(s=0;s<drive_count(m);++s) {
-        add(m,s,0x6041,0,2,0,0x1000,0x1000,1);
+        add(m,s,0x6041,0,2,0,0x1000,0x1000,CHECK_STANDSTILL_OR_DISABLED);
         add(m,s,0x606c,0,4,0,0,0xffffffffu,1);
     }
     if(disable) { pair_write(m,0x6040,M1_CW_DISABLE_VOLTAGE,2); pair_state(m,0x0040); }
@@ -178,7 +180,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-7 passive=1 bench=1 units=1 limits=1 nmt=1 read=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-8 passive=1 bench=1 units=1 limits=1 nmt=1 read=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -275,7 +277,8 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
                 m->session,(unsigned long)m->operation_sequence,o->index,o->sub,reply.size,(unsigned long)reply.value);
             output(m,line);
         }
-        if(o->check && (reply.value&o->mask)!=o->value) {
+        if(o->check && (reply.value&o->mask)!=o->value &&
+            !(o->check==CHECK_STANDSTILL_OR_DISABLED && o->index==0x6041 && (reply.value&0x006fu)==0x0040u)) {
             /* State/zero-speed transitions may take time; immutable admission
              * fingerprints and drive errors must fail immediately. */
             if(o->index==0x6041 || o->index==0x606c || o->index==0x6061) return;

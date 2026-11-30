@@ -139,6 +139,14 @@ python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 50
 
 需保持馬達固定卸載／輪子架空與可立即切斷 STO 的測試條件。依比例預期約 18 度馬達軸轉量，不含加減速；仍要以 demand／actual、確認失能及現場目視結果判定，不預先宣稱已通過。
 
+### HELLO 清理舊狀態逾時
+
+後續 `--rpm 10` 的現場紀錄停在 `HELLO`，沒有 INSPECT、ARM 或 RPM，不能用它判斷 10 rpm 是否會轉。該次 M1 回報 `6041 = 832 (0x0340)`、速度 0；`0x0340 & 0x006F = 0x0040` 已是 Switch On Disabled，但 PV bit 12 沒置位。舊停止流程一律等 bit 12，導致 HELLO 清理逾時。
+
+`m1-motion-8` 修正停止流程：statusword 可由 PV bit 12 或 Switch On Disabled 狀態通過第一階段；之後仍必須新讀取 `606C = 0`，DISARM／HELLO 仍需最終 disabled 狀態與完整新回授，才回覆完成。新增測試先重現舊版本逾時，再驗證修正；另確認「已失能但仍回報非零速度」不得完成清理。這項修正解決啟動前的清理阻塞，不代表非零速度已驗證。
+
+修正版六項測試全過，CubeIDE Debug 建置 0 errors / 0 warnings，ST-LINK 下載及 verify 成功。實機初始確實讀到 `0x0340`／速度 0，其後零速使能與確認失能通過；另在已失能狀態觸發串列格式錯誤，驗證設定仍存在且狀態為 fault 時，新 session HELLO 能完成停止清理與 INSPECT，回讀仍失能、速度 0。此故障恢復檢查未送 ARM 或非零目標。10 rpm 的非零速度測試仍待重跑。
+
 60FF 的單位由驅動器設定決定，手冊未保證是 rpm。需要從實機／原廠確認 `raw = motor_rpm × N/D`，不可將模擬測試的 1/1 當成實機值。
 
 ```powershell

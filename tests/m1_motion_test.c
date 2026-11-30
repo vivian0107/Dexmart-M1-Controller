@@ -21,7 +21,7 @@ typedef struct {
     int32_t target[2],velocity[2];
     uint8_t mode[2],error[2],drop[2];
     uint8_t nmt[2];
-    int mismatch,abort_target,abort_units,ignore_target,stuck,stdio_mode;
+    int mismatch,abort_target,abort_units,ignore_target,stuck,no_standstill_bit,stdio_mode;
     char log[65536]; size_t log_size;
 } Rig;
 static uint32_t value(const uint8_t *p) {
@@ -84,7 +84,10 @@ static void reply(Rig *r,const M1_Frame *f) {
             if(v==6) r->sw[node]=0x0221;
             if(v==7) r->sw[node]=0x0223;
             if(v==15) r->sw[node]=0x0227;
-            if(v==11) { r->sw[node]=0x0207; if(!r->stuck) r->velocity[node]=0; }
+            if(v==11) {
+                if((r->sw[node]&0x6fu)!=0x40) r->sw[node]=0x0207;
+                if(!r->stuck) r->velocity[node]=0;
+            }
         }
     } else {
         switch(index) {
@@ -106,7 +109,7 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x303e: v=f->data[3]==1?3000:85; size=2; break;
             case 0x6083: case 0x6084: v=100; break;
             case 0x6085: v=200; break;
-            case 0x6041: v=r->sw[node]|(r->velocity[node]==0?0x1000u:0); size=2; break;
+            case 0x6041: v=r->sw[node]|(r->velocity[node]==0 && !r->no_standstill_bit?0x1000u:0); size=2; break;
             case 0x6061: v=r->mode[node]; size=1; break;
             case 0x1001: v=r->error[node]; size=1; break;
             case 0x606c: v=(uint32_t)r->velocity[node]; break;
@@ -304,6 +307,25 @@ static void tests(void) {
     input(&r,"M1M1 bench002 4 RPM 1\n"); advance(&r,100);
     assert(strstr(r.log,"cmd=RPM status=failed reason=target_readback_mismatch"));
     assert(!strstr(r.log,"cmd=RPM status=complete"));
+    /* Real M1 can report disabled 0x0340 with PV bit 12 clear. A new host
+     * session must recover without enabling or requiring that optional bit. */
+    initialize(&r); r.one_node_only=2; r.no_standstill_bit=1; r.sw[1]=0x0340;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 BENCH_CONFIG 2 0 0 100 100 200 4244701952 1 1 0\n");
+    r.m.state=M1_FAULT;
+    input(&r,"M1M1 recover2 1 HELLO\n"); advance(&r,600);
+    assert(r.m.state==M1_OFF && !r.m.configured && !r.enables);
+    assert(strstr(r.log,"session=recover2 seq=1 cmd=HELLO status=complete reason=session_open"));
+
+    /* Disabled alone is not standstill: a coasting velocity must still block
+     * successful cleanup, even when bit 12 is absent. */
+    initialize(&r); r.one_node_only=2; r.no_standstill_bit=1; r.sw[1]=0x0340;
+    r.stuck=1; r.velocity[1]=5;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 BENCH_CONFIG 2 0 0 100 100 200 4244701952 1 1 0\n");
+    r.m.state=M1_FAULT;
+    input(&r,"M1M1 recover2 1 HELLO\n"); advance(&r,3100);
+    assert(r.m.state==M1_FAULT && !r.enables);
+    assert(strstr(r.log,"session=recover2 seq=1 cmd=HELLO status=failed reason=operation_timeout"));
+    assert(!strstr(r.log,"session=recover2 seq=1 cmd=HELLO status=complete"));
     puts("M1 motion: differential commands, admission, ACKs, stop feedback, timeout and failures passed");
 }
 int main(int argc,char **argv) {
