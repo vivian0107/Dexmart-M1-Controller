@@ -20,7 +20,7 @@ typedef struct {
     uint16_t sw[2];
     int32_t target[2],velocity[2];
     uint8_t mode[2],error[2],drop[2];
-    int mismatch,abort_target,abort_units,stuck,stdio_mode;
+    int mismatch,abort_target,abort_units,ignore_target,stuck,stdio_mode;
     char log[65536]; size_t log_size;
 } Rig;
 static uint32_t value(const uint8_t *p) {
@@ -58,7 +58,7 @@ static void reply(Rig *r,const M1_Frame *f) {
         answer.data[0]=0x60;
         if(index==0x60ff) {
             if(r->abort_target && v) { answer.data[0]=0x80; put(answer.data+4,0x06090030); }
-            else { r->target[node]=(int32_t)v; if(!r->stuck) r->velocity[node]=(int32_t)v; }
+            else if(!r->ignore_target) { r->target[node]=(int32_t)v; if(!r->stuck) r->velocity[node]=(int32_t)v; }
         }
         if(index==0x6060) r->mode[node]=(uint8_t)v;
         if(index==0x6040) {
@@ -76,6 +76,7 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x608f: case 0x6090: v=f->data[3]==1?10000:1; break;
             case 0x6091: case 0x6092: v=1; break;
             case 0x6096: v=1; break;
+            case 0x60ff: case 0x606b: v=(uint32_t)r->target[node]; break;
             case 0x6083: case 0x6084: v=100; break;
             case 0x6085: v=200; break;
             case 0x6041: v=r->sw[node]|(r->velocity[node]==0?0x1000u:0); size=2; break;
@@ -229,21 +230,41 @@ static void tests(void) {
     input(&r,"M1M1 bench002 4 ARM\n"); advance(&r,400); assert(r.m.state==M1_READY);
     input(&r,"M1M1 bench002 5 RPM -10\n"); advance(&r,100);
     assert(r.target[1]==-10 && r.velocity[1]==-10 && !r.target[0]);
+    assert(strstr(r.log,"index=24831 sub=0 size=4 value=4294967286"));
+    assert(strstr(r.log,"index=24683 sub=0 size=4 value=4294967286"));
     input(&r,"M1M1 bench002 6 STOP\n"); advance(&r,400);
     assert(r.m.state==M1_READY && !r.velocity[1]);
     input(&r,"M1M1 bench002 7 RPM 10\n"); advance(&r,100);
     assert(r.target[1]==10 && r.velocity[1]==10 && !r.target[0]);
     input(&r,"M1M1 bench002 8 DISARM\n"); advance(&r,500);
     assert(r.m.state==M1_OFF && !r.velocity[1] && !r.target[1]);
+
+    initialize(&r); r.one_node_only=2;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 BENCH_CONFIG 2 500 3 100 100 200 4244701952 1 1 1\n");
+    input(&r,"M1M1 bench002 3 ARM\n"); advance(&r,400);
+    r.stuck=1;
+    input(&r,"M1M1 bench002 4 RPM 1\n"); advance(&r,100);
+    assert(r.target[1]==166 && !r.velocity[1]);
+    assert(strstr(r.log,"index=24831 sub=0 size=4 value=166"));
+    assert(strstr(r.log,"index=24683 sub=0 size=4 value=166"));
+    assert(strstr(r.log,"cmd=RPM status=complete reason=targets_written"));
+
+    initialize(&r); r.one_node_only=2;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 BENCH_CONFIG 2 500 3 100 100 200 4244701952 1 1 1\n");
+    input(&r,"M1M1 bench002 3 ARM\n"); advance(&r,400);
+    r.ignore_target=1;
+    input(&r,"M1M1 bench002 4 RPM 1\n"); advance(&r,100);
+    assert(strstr(r.log,"cmd=RPM status=failed reason=target_readback_mismatch"));
+    assert(!strstr(r.log,"cmd=RPM status=complete"));
     puts("M1 motion: differential commands, admission, ACKs, stop feedback, timeout and failures passed");
 }
 int main(int argc,char **argv) {
 #ifdef __unix__
-    if(argc==2 && (!strcmp(argv[1],"--stdio") || !strcmp(argv[1],"--stdio-battery"))) {
+    if(argc==2 && (!strcmp(argv[1],"--stdio") || !strcmp(argv[1],"--stdio-battery") || !strcmp(argv[1],"--stdio-stuck"))) {
         Rig r; struct timespec start,now;
         uint32_t battery_at=0,battery_seq=0;
         const int battery_enabled=!strcmp(argv[1],"--stdio-battery");
-        initialize(&r); r.stdio_mode=1; clock_gettime(CLOCK_MONOTONIC,&start);
+        initialize(&r); r.stdio_mode=1; r.stuck=!strcmp(argv[1],"--stdio-stuck"); clock_gettime(CLOCK_MONOTONIC,&start);
         for(;;) {
             struct pollfd fd={STDIN_FILENO,POLLIN,0}; unsigned char bytes[512]; ssize_t n,i;
             (void)poll(&fd,1,1);

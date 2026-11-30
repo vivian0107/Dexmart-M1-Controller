@@ -169,7 +169,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-3 passive=1 bench=1 units=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-4 passive=1 bench=1 units=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -249,7 +249,7 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
         if(field<4) { n->at[field]=now; n->valid|=(uint8_t)(1u<<field); }
     }
     if(m->operation && m->pending_operation) {
-        if(m->inspecting && !o->write) {
+        if((m->inspecting || !strcmp(m->verb,"RPM")) && !o->write) {
             char line[200];
             snprintf(line,sizeof(line),"M1M1 READ session=%s seq=%lu index=%u sub=%u size=%u value=%lu",
                 m->session,(unsigned long)m->operation_sequence,o->index,o->sub,reply.size,(unsigned long)reply.value);
@@ -259,7 +259,7 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
             /* State/zero-speed transitions may take time; immutable admission
              * fingerprints and drive errors must fail immediately. */
             if(o->index==0x6041 || o->index==0x606c || o->index==0x6061) return;
-            fail(m,"configuration_mismatch"); return;
+            fail(m,o->index==0x60ff?"target_readback_mismatch":"configuration_mismatch"); return;
         }
         ++m->cursor;
     }
@@ -396,7 +396,12 @@ static void command(M1_Motion *m, const char *line) {
         }
         begin(m,(uint32_t)seq,verb); m->command_at=m->now; m->moving=(uint8_t)(rpm!=0);
         if(rpm!=0 && !m->bench_run) { m->bench_run=1; m->bench_started_at=m->now; }
-        add(m,0,0x60ff,0,4,1,(uint32_t)raw,0,0); return;
+        add(m,0,0x60ff,0,4,1,(uint32_t)raw,0,0);
+        /* A download ACK alone does not prove the drive retained or used the
+         * requested target. Expose target, trajectory demand and actual speed. */
+        add(m,0,0x60ff,0,4,0,(uint32_t)raw,0xffffffffu,1);
+        add(m,0,0x606b,0,4,0,0,0,0);
+        add(m,0,0x606c,0,4,0,0,0,0); return;
     }
     if(!strcmp(verb,"MOVE")) {
         double vx,wz,left,right; int32_t raw[2];

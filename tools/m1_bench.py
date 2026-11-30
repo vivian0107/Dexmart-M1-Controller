@@ -89,7 +89,7 @@ class BenchLink:
             f = fields(line)
             if f.get("session") != self.session or f.get("seq") != str(seq):
                 continue
-            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS"}:
+            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS", "RPM"}:
                 index, sub, size, value = (int(f[k]) for k in ("index", "sub", "size", "value"))
                 self.readbacks[(index, sub)] = (value, size)
             if line.startswith("M1M1 READ_ERROR ") and verb == "UNITS":
@@ -158,6 +158,22 @@ def unit_inventory(readbacks, read_errors):
     return result
 
 
+def signed32(value):
+    return value if value < 0x80000000 else value - 0x100000000
+
+
+def run_feedback(readbacks, expected):
+    values = {}
+    for index, name in ((0x60FF, "target_raw"), (0x606B, "demand_raw"), (0x606C, "actual_raw")):
+        value, size = readbacks.get((index, 0), (None, None))
+        if size != 4:
+            raise RuntimeError(f"missing run readback: {index:04X}:0; rebuild/flash m1-motion-4 or newer")
+        values[name] = signed32(value)
+    if values["target_raw"] != expected:
+        raise RuntimeError("target readback differs from the requested raw value")
+    return values
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="ST-LINK VCP, for example COM7")
@@ -214,25 +230,41 @@ def main():
             if args.run:
                 deadline = time.monotonic() + args.seconds
                 observed = False
+                expected = math.trunc(args.rpm * scale.numerator / scale.denominator)
+                print(f"Requested motor_rpm={args.rpm:g}; writing 60FF target_raw={expected}.")
                 while time.monotonic() < deadline:
+                    for index in (0x60FF, 0x606B, 0x606C):
+                        link.readbacks.pop((index, 0), None)
                     link.request(f"RPM {args.rpm:.6f}", timeout=0.3)
+                    feedback = run_feedback(link.readbacks, expected)
+                    print("RUN " + " ".join(f"{k}={v}" for k, v in feedback.items()))
+                    if feedback["actual_raw"]:
+                        observed = True
                     tick = time.monotonic() + 0.1
                     while time.monotonic() < tick:
                         link.read_line()
                         if link.state and link.state.get("lf") == "1" and int(link.state["lv"]):
                             observed = True
-                if not observed:
-                    raise RuntimeError("target accepted, but no nonzero actual-velocity feedback observed")
-                print("PASS: nonzero actual-velocity feedback observed; visually confirm shaft motion.")
+                if observed:
+                    print("PASS: nonzero actual-velocity feedback observed; visually confirm shaft motion.")
             before = link.state_sequence
             link.request("DISARM")
             link.wait_state("off", before)
             touched = False
             print("PASS: zero-speed feedback and disabled state confirmed.")
+            if args.run and not observed:
+                raise RuntimeError("target accepted, but no nonzero actual-velocity feedback observed; see RUN target/demand/actual above")
             return 0
         except (Exception, KeyboardInterrupt) as error:
             if touched:
-                link.emergency()
+                try:
+                    before = link.state_sequence
+                    link.request("DISARM")
+                    link.wait_state("off", before)
+                    print("Cleanup: zero-speed feedback and disabled state confirmed.")
+                except (Exception, KeyboardInterrupt) as cleanup_error:
+                    link.emergency()
+                    print(f"Cleanup unconfirmed: {cleanup_error}; ESTOP sent; cut STO/power if needed.")
             print(f"FAIL: {error}")
             return 1
 

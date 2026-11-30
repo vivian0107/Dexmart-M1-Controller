@@ -99,6 +99,14 @@ python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 50
 
 量化後寫入目標為 `166 raw`，依此比例約為 `0.996 motor rpm`；1 秒恆速約轉 6 度（不計加減速與通訊時間）。此命令會產生實際轉動，結束後確認零速並失能。先觀察是否緩慢轉動並確實停止；若速度明顯不符即中止。原始速度回授非零只能證明驅動器回報運動，正式車速比例仍需以實際馬達軸轉量或獨立轉速計驗證。
 
+### 速度寫入有 ACK，但馬達沒有動
+
+2026-11-30 上述實機測試回報有 Servo ON/OFF 聲音，但 `lv = 0` 全程未改變，最後 `FAIL: target accepted, but no nonzero actual-velocity feedback observed`。這是未通過轉動驗證，不能因寫入 ACK 就認定馬達已動，也不能據此認定低速比例已驗證。
+
+`m1-motion-4` 起，每次 bench `RPM` 寫入後依序讀回 `60FF` 目標、`606B` 內部速度需求與 `606C` 實際速度，透過 `READ` 及 Python `RUN target_raw=... demand_raw=... actual_raw=...` 顯示。目標讀回必須等於該次寫入值，才會回覆 `targets_written`；不符時回報 `target_readback_mismatch`。缺少這些回覆的舊韌體會被新版 Python 拒絕作為完整的短轉測試結果。
+
+若實際速度全程為零，Python 會先執行 `DISARM` 並確認零速／失能，再回報測試失敗；其他執行錯誤也會嘗試取得同樣的停止證據。若清理無法確認，會明確輸出 `Cleanup unconfirmed` 並送出最後一次 ESTOP。先保留原本的低速值取得這些證據，不以增加轉速猜測原因。
+
 60FF 的單位由驅動器設定決定，手冊未保證是 rpm。需要從實機／原廠確認 `raw = motor_rpm × N/D`，不可將模擬測試的 1/1 當成實機值。
 
 ```powershell

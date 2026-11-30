@@ -1,18 +1,22 @@
 """Run the Windows bench client's protocol against the actual portable C engine."""
 import os
+from contextlib import redirect_stdout
+import io
 from pathlib import Path
 import select
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from m1_bench import BenchLink, inspect_profile, unit_inventory
+from m1_bench import BenchLink, inspect_profile, unit_inventory, run_feedback, main
 
 
 class SimulatorPort:
-    def __init__(self, path):
-        self.process = subprocess.Popen([path, "--stdio"], stdin=subprocess.PIPE,
+    def __init__(self, path, mode="--stdio"):
+        self.process = subprocess.Popen([path, mode], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
 
     def write(self, data):
@@ -27,6 +31,15 @@ class SimulatorPort:
     def close(self):
         self.process.terminate()
         self.process.wait(timeout=2)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass  # Test owns the process lifetime.
+
+    def reset_input_buffer(self):
+        pass
 
 
 def run(path):
@@ -73,6 +86,8 @@ def run(path):
         link.request("ARM")
         link.wait_state("ready", before)
         link.request("RPM 10")
+        assert run_feedback(link.readbacks, 10) == dict(target_raw=10, demand_raw=10, actual_raw=10)
+        assert run_feedback({(i, 0): (0xFFFFFFF6, 4) for i in (0x60FF, 0x606B, 0x606C)}, -10)["actual_raw"] == -10
         deadline = time.monotonic() + 0.3
         while time.monotonic() < deadline:
             link.read_line()
@@ -83,6 +98,23 @@ def run(path):
         link.request("DISARM")
         link.wait_state("off", before)
         print("Bench client + actual C engine: inspect, unit inventory, zero enable, bounded single-drive speed and disable passed")
+    finally:
+        port.close()
+
+    port = SimulatorPort(path, "--stdio-stuck")
+    try:
+        captured = io.StringIO()
+        args = ["m1_bench.py", "--port", "simulator", "--node", "2", "--run",
+                "--confirmed-units-per-rpm", "500/3", "--rpm", "1", "--seconds", "0.15"]
+        with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda *_a, **_kw: port)}), \
+                patch.object(sys, "argv", args), redirect_stdout(captured):
+            assert main() == 1
+        log = captured.getvalue()
+        assert "RUN target_raw=166 demand_raw=166 actual_raw=0" in log
+        assert "PASS: zero-speed feedback and disabled state confirmed." in log
+        assert "FAIL: target accepted, but no nonzero actual-velocity feedback observed" in log
+        assert "Cleanup unconfirmed" not in log
+        print("Bench CLI: stationary shaft fails motion test after confirming disable")
     finally:
         port.close()
 
