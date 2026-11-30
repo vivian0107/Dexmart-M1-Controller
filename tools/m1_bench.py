@@ -205,6 +205,11 @@ def run_feedback(readbacks, expected):
     return values
 
 
+def format_run_feedback(feedback, scale):
+    actual_rpm = feedback["actual_raw"] * scale.denominator / scale.numerator
+    return f"RUN actual_rpm={actual_rpm:.3f} " + " ".join(f"{k}={v}" for k, v in feedback.items())
+
+
 def read_u32(link, node, index, sub=0):
     link.request(f"READ {node} {index} {sub} 4")
     key = (index, sub)
@@ -326,7 +331,7 @@ def main():
                         link.readbacks.pop((index, 0), None)
                     link.request(f"RPM {args.rpm:.6f}", timeout=0.3)
                     feedback = run_feedback(link.readbacks, expected)
-                    print("RUN " + " ".join(f"{k}={v}" for k, v in feedback.items()))
+                    print(format_run_feedback(feedback, scale))
                     if feedback["actual_raw"]:
                         observed = True
                     tick = time.monotonic() + 0.1

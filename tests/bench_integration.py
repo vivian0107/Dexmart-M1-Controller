@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from m1_bench import BenchLink, inspect_profile, unit_inventory, limit_inventory, run_feedback, position_angle, main
+from m1_bench import BenchLink, inspect_profile, unit_inventory, limit_inventory, run_feedback, format_run_feedback, position_angle, main
 
 
 class SimulatorPort:
@@ -45,6 +45,13 @@ class SimulatorPort:
 
 
 def run(path):
+    scale = Fraction(500, 3)
+    sample = dict(target_raw=1666, demand_raw=1500, actual_raw=1166)
+    assert format_run_feedback(sample, scale).startswith("RUN actual_rpm=6.996 ")
+    sample["actual_raw"] = -1500
+    assert format_run_feedback(sample, scale).startswith("RUN actual_rpm=-9.000 ")
+    sample["actual_raw"] = 0
+    assert format_run_feedback(sample, scale).startswith("RUN actual_rpm=0.000 ")
     assert position_angle(0x7FFFFFF0, 0x80000020, Fraction(10000)) == (48, 1.728)
     assert position_angle(0x80000020, 0x7FFFFFF0, Fraction(10000)) == (-48, -1.728)
     port = SimulatorPort(path)
@@ -125,6 +132,8 @@ def run(path):
             assert match and int(match[1]) * rpm > 0 and 0 < float(match[2]) * (1 if rpm > 0 else -1) < 90
             assert log.index("PASS: zero-speed feedback and disabled state confirmed.") < match.start()
             assert "ANGLE_SCALE position_units_per_motor_rev=10000" in log
+            speeds = [float(value) for value in re.findall(r"RUN actual_rpm=(-?[\d.]+)", log)]
+            assert speeds and any(speed * rpm > 0 for speed in speeds)
         finally:
             port.close()
     print("Bench CLI: signed encoder angles measured after confirmed disable in both directions")
@@ -138,7 +147,7 @@ def run(path):
                 patch.object(sys, "argv", args), redirect_stdout(captured):
             assert main() == 1
         log = captured.getvalue()
-        assert "RUN target_raw=166 demand_raw=166 actual_raw=0" in log
+        assert "RUN actual_rpm=0.000 target_raw=166 demand_raw=166 actual_raw=0" in log
         assert "PASS: zero-speed feedback and disabled state confirmed." in log
         assert "FAIL: target accepted, but no nonzero actual-velocity feedback observed" in log
         assert "Cleanup unconfirmed" not in log

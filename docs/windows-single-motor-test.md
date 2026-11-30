@@ -165,6 +165,8 @@ python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 50
 
 後續使用者已完成正／反向 `--rpm +/-10 --seconds 1 --measure-angle`，並回報兩方向皆目視轉動。正向位置差 `1819`，馬達軸角度 `65.484°`；反向位置差 `-1949`，角度 `-70.164°`。兩方向 demand 為 `+/-1500 raw`，實際速度有非零同向回覆，最後均確認速度 0 及失能。依現有設定換算約為 +/-9 motor rpm；外部 10:1 減速後的輸出角度約 +6.5484°／-7.0164°。此為編碼器及設定換算，未作獨立轉速計或刻度盤校準。固定時間速度控制不保證正反轉角完全相同。
 
+Python 的 `RUN` 現在直接顯示馬達軸轉速，例如 `RUN actual_rpm=9.000 target_raw=1666 demand_raw=1500 actual_raw=1500`。`actual_rpm = actual_raw / --confirmed-units-per-rpm`，採實際速度回授而非目標值；正負號保留方向。1500 raw 在 `500/3` 比例下為 9 rpm，反向 -1500 raw 為 -9 rpm。這是依使用者確認比例換算的馬達軸速度，外部 10:1 減速後的輪速再除以 10。此更新只修改 Python 顯示，沿用原本測試命令即可，不需重新燒錄 STM32。
+
 目前單顆 CAN node 2 的 Windows → STM32 → M1 實機控制、速度／位置回授、正反轉及停止失能已通過。距離 C2 控制整車仍有：
 
 - 雙輪實際 node ID 與正向符號配置、同時運轉及差速方向驗證；目前只確認一顆 node 2。
