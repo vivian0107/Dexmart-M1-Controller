@@ -183,12 +183,15 @@ static void complete(M1_Motion *m) {
             ack(m,"complete","session_open");
         } else ack(m,"complete","standstill_feedback");
     }
-    m->reason[0]=0; m->operation=0; m->count=m->cursor=0; report(m);
+    m->reason[0]=0; m->operation=0; m->count=m->cursor=0;
+    /* Four-wheel MOVE already refreshes all drive feedback below. Keep full
+     * STATE on its 100 ms schedule instead of flooding 115200 UART at 20 Hz. */
+    if(strcmp(m->verb,"MOVE") || m->config.motor_count!=4) report(m);
 }
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-11 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-12 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -344,6 +347,11 @@ static void command(M1_Motion *m, const char *line) {
     if(!strcmp(verb,"STATUS") && !line[used]) {
         report(m); ack_to(m,session,(uint32_t)seq,verb,"complete","ok"); return;
     }
+    if(!strcmp(verb,"INFO") && !line[used]) {
+        char info[180];
+        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-12 quad=1 streaming_feedback=1",session,seq);
+        output(m,info); ack_to(m,session,(uint32_t)seq,verb,"complete","capabilities"); return;
+    }
     if((!strcmp(verb,"STOP") || !strcmp(verb,"DISARM") || !strcmp(verb,"ESTOP")) && !line[used]) {
         if(!m->configured || m->inspecting) { ack_to(m,session,(uint32_t)seq,verb,"rejected","not_configured"); return; }
         stop(m,(uint32_t)seq,verb,strcmp(verb,"STOP")!=0 || m->state!=M1_READY); return;
@@ -482,6 +490,9 @@ static void command(M1_Motion *m, const char *line) {
         begin(m,(uint32_t)seq,verb); m->command_at=m->now;
         m->moving=(uint8_t)(vx!=0 || wz!=0);
         for(s=0;s<drive_count(m);++s) add(m,s,0x60ff,0,4,1,(uint32_t)raw[s],0,0);
+        /* A continuous command stream must not starve background polling.
+         * Refresh all four nodes before confirming this target update. */
+        if(m->config.motor_count==4) sample_ops(m);
         return;
     }
     ack_to(m,session,(uint32_t)seq,verb,"rejected","unsupported");

@@ -2,7 +2,9 @@
 
 ## 四輪更新：2026-11-30
 
-使用者已確認四顆 M1：左前1、右前2、左後3、右後4，均為 CiA402 CAN、1 Mbps。`m1-motion-11` 新增 `CONFIG4`；原有 `CONFIG` 雙輪及 `BENCH_CONFIG` 單顆測試維持相容。以下舊雙輪參數表供既有配置參考，新車使用 codebase 的四輪 YAML 與 `docs/proposal/m1-four-wheel-commissioning.md`。
+使用者已確認四顆 M1：左前1、右前2、左後3、右後4，均為 CiA402 CAN、1 Mbps。四輪連續遙控使用 `m1-motion-12`；原有 `CONFIG` 雙輪及 `BENCH_CONFIG` 單顆測試維持相容。以下舊雙輪參數表供既有配置參考，新車使用 codebase 的四輪 YAML 與 `docs/proposal/m1-four-wheel-commissioning.md`。
+
+`m1-motion-12` 的四輪 MOVE 會寫入四顆目標值並更新四顆狀態、模式、錯誤與實際速度，避免連續命令使背景回授輪詢無法執行。完整 STATE 維持每 100 ms 發送，MOVE 不另外重複發送完整 STATE，以符合 115200 UART 頻寬。唯讀 `INFO` 回報 `quad=1 streaming_feedback=1`；AGX 四輪控制在 CONFIG4 前必須確認此能力。這不會自動使能或轉動馬達。
 
 `CONFIG4` 依序接收四個 node ID、四個 forward_sign，再接原 CONFIG 的共用速度比例、rpm限制、加減速、單位指紋及 verified。slot順序固定為左前、右前、左後、右後；ID須互異，四個方向都須明確為+1或-1。左側兩輪使用同一車輪線速度，右側兩輪同理，分別套用馬達安裝方向。ARM在使能任何一顆前，先讀四台模式、單位、錯誤及靜止條件；所有操作、停止確認、回授租期與失聯故障都涵蓋四顆。
 

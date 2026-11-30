@@ -193,6 +193,23 @@ static void tests(void) {
         initialize(&quad);
         input(&quad,"M1M1 fourtest 1 HELLO\nM1M1 fourtest 2 CONFIG4 1 2 3 3 1 -1 1 -1 1 1 100 100 100 200 4244701952 1 1 1\n");
         assert(!quad.m.configured && !quad.enables);
+        initialize(&quad); configure_four(&quad);
+        input(&quad,"M1M1 fourtest 3 ARM\n"); advance(&quad,900);
+        quad.log_size=0; quad.log[0]=0;
+        for(s=0;s<20;++s) {
+            char command[80]; unsigned node,field; const uint32_t issued=quad.now;
+            snprintf(command,sizeof(command),"M1M1 fourtest %u MOVE 0.1 0\n",s+4);
+            input(&quad,command); advance(&quad,50);
+            assert(quad.m.state==M1_READY && !quad.m.operation);
+            for(node=0;node<4;++node) for(field=0;field<4;++field) assert(quad.m.nodes[node].at[field]>=issued);
+        }
+        {
+            unsigned reports=0; const char* at=quad.log;
+            while((at=strstr(at,"M1M1 STATE "))!=NULL) { ++reports; ++at; }
+            assert(reports<=11 && quad.log_size<11520); /* 115200 8N1 byte budget for one second. */
+        }
+        input(&quad,"M1M1 fourtest 24 DISARM\n"); advance(&quad,600);
+        assert(quad.m.state==M1_OFF);
     }
     Rig r; unsigned n;
     initialize(&r); advance(&r,2000); assert(r.sends==0);
