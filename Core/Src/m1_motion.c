@@ -10,7 +10,7 @@
 #define OPERATION_MS 3000u
 #define BENCH_MAX_MS 2000u
 #define CHECK_STANDSTILL_OR_DISABLED 2u
-static unsigned drive_count(const M1_Motion *m) { return m->bench?1u:2u; }
+static unsigned drive_count(const M1_Motion *m) { return m->bench?1u:(m->config.motor_count==4?4u:2u); }
 static int due(uint32_t now, uint32_t deadline) { return now-deadline<0x80000000u; }
 static const char *state_name(M1_MotionState s) {
     static const char *names[]={"off","arming","ready","stopping","fault"};
@@ -44,12 +44,20 @@ static int all_ready(const M1_Motion *m) {
     return 1;
 }
 static void report(M1_Motion *m) {
-    char line[320];
+    char line[640];
     snprintf(line,sizeof(line),"M1M1 STATE session=%s seq=%lu state=%s configured=%u reason=%s left=%u right=%u lf=%d rf=%d lh=%d rh=%d lsw=%u rsw=%u lm=%u rm=%u le=%u re=%u lv=%ld rv=%ld",
         m->session[0]?m->session:"none",(unsigned long)++m->sequence,state_name(m->state),m->configured,
         m->reason[0]?m->reason:"ok",m->config.nodes[0],m->config.nodes[1],fresh(m,0),fresh(m,1),healthy(m,0),healthy(m,1),
         m->nodes[0].sw,m->nodes[1].sw,m->nodes[0].mode,m->nodes[1].mode,m->nodes[0].error,m->nodes[1].error,
-        (long)m->nodes[0].velocity,(long)m->nodes[1].velocity); output(m,line);
+        (long)m->nodes[0].velocity,(long)m->nodes[1].velocity);
+    if(m->config.motor_count==4) {
+        size_t used=strlen(line);
+        snprintf(line+used,sizeof(line)-used," left_rear=%u right_rear=%u lrf=%d rrf=%d lrh=%d rrh=%d lrsw=%u rrsw=%u lrm=%u rrm=%u lre=%u rre=%u lrv=%ld rrv=%ld",
+            m->config.nodes[2],m->config.nodes[3],fresh(m,2),fresh(m,3),healthy(m,2),healthy(m,3),
+            m->nodes[2].sw,m->nodes[3].sw,m->nodes[2].mode,m->nodes[3].mode,m->nodes[2].error,m->nodes[3].error,
+            (long)m->nodes[2].velocity,(long)m->nodes[3].velocity);
+    }
+    output(m,line);
 }
 static void cancel_pending(M1_Motion *m) {
     if(m->flush) m->flush(m->user);
@@ -180,7 +188,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-10 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000");
+    output(m,"M1M1 BOOT firmware=m1-motion-11 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -289,7 +297,8 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
 }
 void m1_motion_transport(M1_Motion *m, int available) {
     if(!available && m->link_ok && m->configured) {
-        m->nodes[0].valid=m->nodes[1].valid=0; fail(m,"can_unavailable");
+        unsigned s; for(s=0;s<drive_count(m);++s) m->nodes[s].valid=0;
+        fail(m,"can_unavailable");
     }
     m->link_ok=(uint8_t)(available!=0);
 }
@@ -393,23 +402,32 @@ static void command(M1_Motion *m, const char *line) {
         c.nodes[0]=(uint8_t)node; c.signs[0]=1; c.units_num=(uint32_t)num; c.units_den=(uint32_t)den;
         c.accel=(uint32_t)a; c.decel=(uint32_t)d; c.quick_decel=(uint32_t)q;
         c.si_velocity=(uint32_t)si; c.factor_num=(uint32_t)fn; c.factor_den=(uint32_t)fd;
-        c.limit_rpm=10; c.commissioned=verified;
+        c.limit_rpm=10; c.commissioned=verified; c.motor_count=1;
         m->config=c; m->bench=1; m->bench_run=0; m->configured=1;
         ack_to(m,session,(uint32_t)seq,verb,"complete","bench_configured"); return;
     }
-    if(!strcmp(verb,"CONFIG")) {
-        M1_MotionConfig c; unsigned l,r; unsigned long num,den,a,d,q,si,fn,fd; int verified;
+    if(!strcmp(verb,"CONFIG") || !strcmp(verb,"CONFIG4")) {
+        M1_MotionConfig c; unsigned ids[4]={0},s,t; unsigned long num,den,a,d,q,si,fn,fd; int verified,parsed,valid=1;
+        const int quad=!strcmp(verb,"CONFIG4");
         memset(&c,0,sizeof(c));
         if(m->state!=M1_OFF || m->configured) { ack_to(m,session,(uint32_t)seq,verb,"rejected","disarm_required"); return; }
-        if(sscanf(line+used,"%u %u %d %d %lu %lu %lf %lu %lu %lu %lu %lu %lu %d %c",
-            &l,&r,&c.signs[0],&c.signs[1],&num,&den,&c.limit_rpm,&a,&d,&q,&si,&fn,&fd,&verified,&extra)!=14 ||
-            l<1 || l>127 || r<1 || r>127 || l==r || (c.signs[0]!=1 && c.signs[0]!=-1) || (c.signs[1]!=1 && c.signs[1]!=-1) ||
+        c.motor_count=(uint8_t)(quad?4:2);
+        if(quad) parsed=sscanf(line+used,"%u %u %u %u %d %d %d %d %lu %lu %lf %lu %lu %lu %lu %lu %lu %d %c",
+            &ids[0],&ids[1],&ids[2],&ids[3],&c.signs[0],&c.signs[1],&c.signs[2],&c.signs[3],&num,&den,&c.limit_rpm,&a,&d,&q,&si,&fn,&fd,&verified,&extra);
+        else parsed=sscanf(line+used,"%u %u %d %d %lu %lu %lf %lu %lu %lu %lu %lu %lu %d %c",
+            &ids[0],&ids[1],&c.signs[0],&c.signs[1],&num,&den,&c.limit_rpm,&a,&d,&q,&si,&fn,&fd,&verified,&extra);
+        for(s=0;s<c.motor_count;++s) {
+            if(ids[s]<1 || ids[s]>127 || (c.signs[s]!=1 && c.signs[s]!=-1)) valid=0;
+            for(t=0;t<s;++t) if(ids[s]==ids[t]) valid=0;
+        }
+        if(parsed!=(quad?18:14) || !valid ||
             !num || num>0xffffffffu || !den || den>0xffffffffu || !isfinite(c.limit_rpm) || c.limit_rpm<=0 || c.limit_rpm>4000 ||
             !a || a>0xffffffffu || !d || d>0xffffffffu || !q || q>0xffffffffu || !si || si>0xffffffffu ||
             !fn || fn>0xffffffffu || !fd || fd>0xffffffffu || verified!=1) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","commissioning_required"); return;
         }
-        c.nodes[0]=(uint8_t)l; c.nodes[1]=(uint8_t)r; c.units_num=(uint32_t)num; c.units_den=(uint32_t)den;
+        for(s=0;s<c.motor_count;++s) c.nodes[s]=(uint8_t)ids[s];
+        c.units_num=(uint32_t)num; c.units_den=(uint32_t)den;
         c.accel=(uint32_t)a; c.decel=(uint32_t)d; c.quick_decel=(uint32_t)q; c.si_velocity=(uint32_t)si;
         c.factor_num=(uint32_t)fn; c.factor_den=(uint32_t)fd; c.commissioned=1;
         m->config=c; m->bench=0; m->configured=1; m->quiet_until=m->now;
@@ -449,20 +467,22 @@ static void command(M1_Motion *m, const char *line) {
         add(m,0,0x606c,0,4,0,0,0,0); return;
     }
     if(!strcmp(verb,"MOVE")) {
-        double vx,wz,left,right; int32_t raw[2];
+        double vx,wz,left,right; int32_t raw[4]; unsigned s;
         M1_VelocityScale scale={m->config.units_num,m->config.units_den,1};
-        M1_DifferentialConfig geometry={0.739,0.220,0.220,10,10,m->config.limit_rpm,m->config.signs[0],m->config.signs[1],1};
+        M1_DifferentialConfig geometry={0.739,0.220,0.220,10,10,m->config.limit_rpm,1,1,1};
         if(m->bench || m->state!=M1_READY || !all_ready(m)) { ack_to(m,session,(uint32_t)seq,verb,"rejected","not_ready"); return; }
         if(sscanf(line+used,"%lf %lf %c",&vx,&wz,&extra)!=2 || !isfinite(vx) || !isfinite(wz) ||
-            fabs(vx)>0.5 || fabs(wz)>1.0 || m1_differential_rpm(&geometry,vx,wz,&left,&right)!=M1_OK ||
-            m1_rpm_to_raw(&scale,left,m->config.limit_rpm,&raw[0])!=M1_OK ||
-            m1_rpm_to_raw(&scale,right,m->config.limit_rpm,&raw[1])!=M1_OK) {
+            fabs(vx)>0.5 || fabs(wz)>1.0 || m1_differential_rpm(&geometry,vx,wz,&left,&right)!=M1_OK) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_velocity"); return;
         }
+        for(s=0;s<drive_count(m);++s)
+            if(m1_rpm_to_raw(&scale,(s%2?right:left)*m->config.signs[s],m->config.limit_rpm,&raw[s])!=M1_OK) {
+                ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_velocity"); return;
+            }
         begin(m,(uint32_t)seq,verb); m->command_at=m->now;
         m->moving=(uint8_t)(vx!=0 || wz!=0);
-        add(m,0,0x60ff,0,4,1,(uint32_t)raw[0],0,0);
-        add(m,1,0x60ff,0,4,1,(uint32_t)raw[1],0,0); return;
+        for(s=0;s<drive_count(m);++s) add(m,s,0x60ff,0,4,1,(uint32_t)raw[s],0,0);
+        return;
     }
     ack_to(m,session,(uint32_t)seq,verb,"rejected","unsupported");
 }

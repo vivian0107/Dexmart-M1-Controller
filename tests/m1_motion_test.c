@@ -17,13 +17,14 @@ typedef struct {
     unsigned head,tail,sends,enables,flushes,writes;
     int one_node_only;
     uint32_t now;
-    uint16_t sw[2];
-    int32_t target[2],velocity[2];
-    uint32_t position[2];
-    int64_t position_fraction[2];
-    uint8_t mode[2],error[2],drop[2];
-    uint8_t nmt[2];
+    uint16_t sw[4];
+    int32_t target[4],velocity[4];
+    uint32_t position[4];
+    int64_t position_fraction[4];
+    uint8_t mode[4],error[4],drop[4];
+    uint8_t nmt[4];
     int mismatch,abort_target,abort_units,ignore_target,stuck,no_standstill_bit,stdio_mode;
+    unsigned unit_mismatch_node;
     char log[65536]; size_t log_size;
 } Rig;
 static uint32_t value(const uint8_t *p) {
@@ -39,11 +40,11 @@ static int send_frame(void *user,const M1_Frame *f) {
     }
     if(f->id==0 && f->data[0]==M1_NMT_START) {
         unsigned slot=f->data[1]-1u;
-        assert(slot<2 && !(r->sw[slot]&4u) && !r->target[slot]);
+        assert(slot<4 && !(r->sw[slot]&4u) && !r->target[slot]);
     }
     if(f->id==0 && f->data[0]==M1_NMT_PRE_OPERATIONAL) {
         unsigned slot=f->data[1]-1u;
-        assert(slot<2 && (r->sw[slot]&0x6fu)==0x40 && !r->velocity[slot]);
+        assert(slot<4 && (r->sw[slot]&0x6fu)==0x40 && !r->velocity[slot]);
     }
     if(f->data[0]!=0x40) ++r->writes;
     r->queue[r->head++%128]=*f; ++r->sends;
@@ -59,20 +60,20 @@ static void emit(void *user,const char *s) {
 }
 static void flush(void *user) { Rig *r=user; r->tail=r->head; ++r->flushes; }
 static void initialize(Rig *r) {
-    memset(r,0,sizeof(*r)); r->sw[0]=r->sw[1]=0x1240;
+    unsigned i; memset(r,0,sizeof(*r)); for(i=0;i<4;++i) r->sw[i]=0x1240;
     m1_motion_init(&r->m,send_frame,emit,flush,r); m1_motion_transport(&r->m,1);
 }
 static void reply(Rig *r,const M1_Frame *f) {
     if(f->id==0) {
         unsigned slot=f->data[1]-1u;
-        if(slot<2 && !r->drop[slot])
+        if(slot<4 && !r->drop[slot])
             r->nmt[slot]=(uint8_t)(f->data[0]==M1_NMT_START?5:127);
         return;
     }
     unsigned node=(unsigned)(f->id-0x601),size=4;
     uint16_t index=(uint16_t)(f->data[1]|((uint16_t)f->data[2]<<8));
     uint32_t v=value(f->data+4); M1_Frame answer=*f;
-    if(node>1 || r->drop[node]) return;
+    if(node>3 || r->drop[node]) return;
     answer.id=(uint16_t)(0x581+node);
     if(f->data[0]!=0x40) {
         answer.data[0]=0x60;
@@ -94,7 +95,7 @@ static void reply(Rig *r,const M1_Frame *f) {
     } else {
         switch(index) {
             case 0x303d: v=f->data[3]==11?(r->mismatch?4:5):0; size=2; break;
-            case 0x60a9: v=0xfd010300u; break;
+            case 0x60a9: v=r->unit_mismatch_node==node+1?0xfd010000u:0xfd010300u; break;
             case 0x60a8: v=0xfd010000u; break;
             case 0x608f: case 0x6090: v=f->data[3]==1?10000:1; break;
             case 0x6091: v=1; break;
@@ -131,7 +132,7 @@ static void advance(Rig *r,unsigned ms) {
         m1_motion_tick(&r->m,r->now);
         if(r->tail!=r->head) { M1_Frame f=r->queue[r->tail++%128]; reply(r,&f); }
         { unsigned slot;
-          for(slot=0;slot<2;++slot) {
+          for(slot=0;slot<4;++slot) {
               r->position_fraction[slot]+=r->velocity[slot];
               r->position[slot]+=(uint32_t)(r->position_fraction[slot]/1000);
               r->position_fraction[slot]%=1000;
@@ -149,7 +150,50 @@ static void arm_rig(Rig *r) {
     configure(r); input(r,"M1M1 testlink 3 ARM\n"); advance(r,400);
     assert(r->m.state==M1_READY); assert(strstr(r->log,"cmd=ARM status=complete reason=ready"));
 }
+static void configure_four(Rig *r) {
+    input(r,"M1M1 fourtest 1 HELLO\nM1M1 fourtest 2 CONFIG4 1 2 3 4 1 -1 -1 1 1 1 100 100 100 200 4244701952 1 1 1\n");
+    assert(r->m.configured && r->m.config.motor_count==4);
+}
 static void tests(void) {
+    {
+        Rig quad; unsigned s;
+        initialize(&quad); configure_four(&quad);
+        input(&quad,"M1M1 fourtest 3 ARM\n"); advance(&quad,900);
+        assert(quad.m.state==M1_READY && quad.enables==4);
+        assert(strstr(quad.log,"left_rear=3 right_rear=4") && strstr(quad.log,"lrf=1 rrf=1"));
+        input(&quad,"M1M1 fourtest 4 MOVE 0.1 0\n"); advance(&quad,100);
+        assert(quad.target[0]>0 && quad.target[1]<0 && quad.target[2]<0 && quad.target[3]>0);
+        assert(quad.target[0]==-quad.target[2] && quad.target[1]==-quad.target[3]);
+        input(&quad,"M1M1 fourtest 5 MOVE -0.1 0\n"); advance(&quad,100);
+        assert(quad.target[0]<0 && quad.target[1]>0 && quad.target[2]>0 && quad.target[3]<0);
+        input(&quad,"M1M1 fourtest 6 MOVE 0 0.2\n"); advance(&quad,100);
+        assert(quad.target[0]<0 && quad.target[1]<0 && quad.target[2]>0 && quad.target[3]>0);
+        input(&quad,"M1M1 fourtest 7 MOVE 0 -0.2\n"); advance(&quad,100);
+        assert(quad.target[0]>0 && quad.target[1]>0 && quad.target[2]<0 && quad.target[3]<0);
+        input(&quad,"M1M1 fourtest 8 STOP\n"); advance(&quad,500);
+        assert(quad.m.state==M1_READY && strstr(quad.log,"seq=8 cmd=STOP status=complete"));
+        input(&quad,"M1M1 fourtest 9 DISARM\n"); advance(&quad,600);
+        assert(quad.m.state==M1_OFF);
+        for(s=0;s<4;++s) assert(!quad.velocity[s] && (quad.sw[s]&0x6f)==0x40);
+        for(s=0;s<4;++s) {
+            unsigned j;
+            initialize(&quad); configure_four(&quad);
+            input(&quad,"M1M1 fourtest 3 ARM\n"); advance(&quad,900);
+            input(&quad,"M1M1 fourtest 4 MOVE 0.1 0\n"); advance(&quad,100);
+            quad.drop[s]=1; advance(&quad,600);
+            assert(quad.m.state==M1_FAULT);
+            for(j=0;j<4;++j) if(j!=s) assert(!quad.velocity[j]);
+            quad.drop[s]=0; advance(&quad,200);
+            input(&quad,"M1M1 fourtest 5 MOVE 0.1 0\n");
+            assert(quad.m.state==M1_FAULT && strstr(quad.log,"seq=5 cmd=MOVE status=rejected"));
+        }
+        initialize(&quad); configure_four(&quad); quad.unit_mismatch_node=4;
+        input(&quad,"M1M1 fourtest 3 ARM\n"); advance(&quad,900);
+        assert(quad.m.state==M1_FAULT && !quad.enables && strstr(quad.log,"configuration_mismatch"));
+        initialize(&quad);
+        input(&quad,"M1M1 fourtest 1 HELLO\nM1M1 fourtest 2 CONFIG4 1 2 3 3 1 -1 1 -1 1 1 100 100 100 200 4244701952 1 1 1\n");
+        assert(!quad.m.configured && !quad.enables);
+    }
     Rig r; unsigned n;
     initialize(&r); advance(&r,2000); assert(r.sends==0);
     input(&r,"ACTIVATE\nMOVE 1 0\n"); assert(r.sends==0);

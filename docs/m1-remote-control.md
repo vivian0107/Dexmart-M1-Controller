@@ -1,5 +1,15 @@
 # M1：C2 Remote Control 至左右差速驅動
 
+## 四輪更新：2026-11-30
+
+使用者已確認四顆 M1：左前1、右前2、左後3、右後4，均為 CiA402 CAN、1 Mbps。`m1-motion-11` 新增 `CONFIG4`；原有 `CONFIG` 雙輪及 `BENCH_CONFIG` 單顆測試維持相容。以下舊雙輪參數表供既有配置參考，新車使用 codebase 的四輪 YAML 與 `docs/proposal/m1-four-wheel-commissioning.md`。
+
+`CONFIG4` 依序接收四個 node ID、四個 forward_sign，再接原 CONFIG 的共用速度比例、rpm限制、加減速、單位指紋及 verified。slot順序固定為左前、右前、左後、右後；ID須互異，四個方向都須明確為+1或-1。左側兩輪使用同一車輪線速度，右側兩輪同理，分別套用馬達安裝方向。ARM在使能任何一顆前，先讀四台模式、單位、錯誤及靜止條件；所有操作、停止確認、回授租期與失聯故障都涵蓋四顆。
+
+四輪STATE保留原先前兩顆欄位，再增加 `left_rear/right_rear`、`lrf/rrf`、`lrh/rrh`、`lrsw/rrsw`、`lrm/rrm`、`lre/rre`、`lrv/rrv`。上位機四輪模式拒絕缺少後輪或ID不符的狀態。HAL增加發送佇列，以容納四顆緊急停止的八個frame，避免只靠三格硬體FIFO丟掉後續停止訊息；CAN中斷仍無法保證送達，獨立斷能要求不變。
+
+方向與500/3比例尚未完成四台實測；正式YAML保留commissioning未確認。尚未處理的A0電阻/SOC與production電池啟動限制也保留。本次不燒錄、不啟動實體馬達，四輪實車及C2部署需要現場驗收。
+
 軟體控制鏈已實作，C2 整車鏈路尚未實機驗證。2026-11-30 已燒錄 STM32 運動版，並完成 Windows 對單顆 CAN node 2 的正反轉、速度／位置回授及停止失能驗證；CAN 1 Mbps、SN65HVD230、Control Mode 5 已確認。細節與起訖角度見 [單顆實測紀錄](windows-single-motor-test.md)。
 
 雙輪 node ID、車輛前進方向對應與整車條件仍未確認。codebase 整合位於 `feature/m1_controller_vivian_20261125`，目前工作目錄分支為 `integration/person_following-rtk-speaker`；feature 分支的正式 YAML 仍是佔位值且 `commissioning_verified=false`，尚未套用本次實測設定或部署。下列早期建置／未驗證項目描述需依最新單顆紀錄區分，不可將 bench 通過當作 C2 整車已可用。

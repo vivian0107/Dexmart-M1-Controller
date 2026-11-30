@@ -14,6 +14,10 @@ static volatile uint16_t head, tail;
 static volatile uint8_t input_lost;
 static uint32_t tx_at, tx_buffer;
 static uint8_t tx_pending;
+/* Four drives need eight best-effort stop frames. The hardware FIFO has
+ * three slots; retain the remaining stop frames instead of dropping them. */
+static M1_Frame tx_queue[16];
+static uint8_t tx_head,tx_tail;
 static uint32_t battery_at,battery_sequence;
 
 
@@ -22,9 +26,8 @@ static void console(void *unused, const char *line) {
     (void)HAL_UART_Transmit(uart,(const uint8_t *)line,(uint16_t)strlen(line),100);
     (void)HAL_UART_Transmit(uart,(const uint8_t *)"\r\n",2,10);
 }
-static int transmit(void *unused, const M1_Frame *f) {
+static int transmit_now(const M1_Frame *f) {
     FDCAN_TxHeaderTypeDef h={0};
-    (void)unused;
     if(!m1_motion_frame_allowed(f) || HAL_FDCAN_GetTxFifoFreeLevel(bus)==0) return 0;
     h.Identifier=f->id; h.IdType=FDCAN_STANDARD_ID; h.TxFrameType=FDCAN_DATA_FRAME;
     h.DataLength=f->length==2?FDCAN_DLC_BYTES_2:FDCAN_DLC_BYTES_8;
@@ -36,10 +39,24 @@ static int transmit(void *unused, const M1_Frame *f) {
     tx_at=HAL_GetTick(); tx_pending=1;
     return 1;
 }
+static void drain_tx(void) {
+    while(tx_tail!=tx_head && HAL_FDCAN_GetTxFifoFreeLevel(bus)>0) {
+        if(!transmit_now(&tx_queue[tx_tail%16u])) break;
+        ++tx_tail;
+    }
+}
+static int transmit(void *unused, const M1_Frame *f) {
+    (void)unused;
+    if(!m1_motion_frame_allowed(f) || (uint8_t)(tx_head-tx_tail)>=16u) return 0;
+    tx_queue[tx_head++%16u]=*f;
+    drain_tx();
+    return 1;
+}
 static void flush_bus(void *unused) {
     (void)unused;
     (void)HAL_FDCAN_AbortTxRequest(bus,FDCAN_TX_BUFFER0|FDCAN_TX_BUFFER1|FDCAN_TX_BUFFER2);
     tx_pending=0;
+    tx_tail=tx_head;
     while(HAL_FDCAN_GetRxFifoFillLevel(bus,FDCAN_RX_FIFO0)>0) {
         FDCAN_RxHeaderTypeDef h;
         uint8_t data[64];
@@ -49,7 +66,7 @@ static void flush_bus(void *unused) {
 HAL_StatusTypeDef M1_DiagBoard_Init(FDCAN_HandleTypeDef *can, UART_HandleTypeDef *console_uart) {
     FDCAN_FilterTypeDef filter={0};
     bus=can; uart=console_uart;
-    head=tail=0; input_lost=0; tx_pending=0;
+    head=tail=0; input_lost=0; tx_pending=0; tx_head=tx_tail=0;
     m1_motion_init(&diag,transmit,console,flush_bus,NULL);
     M1_BatteryBoard_Init();
     filter.IdType=FDCAN_STANDARD_ID; filter.FilterIndex=0;
@@ -118,9 +135,13 @@ void M1_DiagBoard_Poll(void) {
     /* Discard an unacknowledged queued read rather than sending it much later. */
     if(tx_pending) {
         if(!HAL_FDCAN_IsTxBufferMessagePending(bus,tx_buffer)) tx_pending=0;
-        else if(now-tx_at>=100) { (void)HAL_FDCAN_AbortTxRequest(bus,tx_buffer); tx_pending=0; }
+        else if(now-tx_at>=100) {
+            (void)HAL_FDCAN_AbortTxRequest(bus,FDCAN_TX_BUFFER0|FDCAN_TX_BUFFER1|FDCAN_TX_BUFFER2);
+            tx_pending=0; tx_tail=tx_head;
+        }
     }
     m1_motion_tick(&diag,now);
+    drain_tx();
     M1_BatteryBoard_Poll();
     if(now-battery_at>=500) {
         char line[220]; M1_BatterySample sample=M1_BatteryBoard_Sample();

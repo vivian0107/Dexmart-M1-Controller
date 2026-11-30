@@ -20,7 +20,7 @@ python tools/configure_cubeide.py
 
 執行工具時若 IDE 已開啟工程，先儲存工作，再關閉並重新開啟該工程，讓 IDE 重新讀取 `.cproject`。如果仍顯示舊來源或舊設定，從 workspace 移除後重新匯入工程（**不要勾選刪除磁碟檔案**）。選擇 `Project → Build Configurations → Set Active → Debug`，再 `Project → Clean`、`Build Project`。
 
-燒錄後運動版 boot 包含 `firmware=m1-motion-10`、`passive=1`、`bench_limit=1`、`bench_max_rpm=4000`；只讀版使用 `M1D1`。兩者都不會因燒錄或上電自行轉動。實機步驟見 [Windows 單顆馬達測試](windows-single-motor-test.md)。
+燒錄後運動版 boot 包含 `firmware=m1-motion-11`、`passive=1`、`bench_max_rpm=4000`、`quad=1`；只讀版使用 `M1D1`。兩者都不會因燒錄或上電自行轉動。實機步驟見 [Windows 單顆馬達測試](windows-single-motor-test.md)。
 
 ## Debug 啟動設定
 

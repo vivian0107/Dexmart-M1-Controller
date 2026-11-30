@@ -2,7 +2,8 @@
 #define M1_MOTION_H
 #include "m1_canopen.h"
 
-/* M1M1: separate, opt-in motion application. No defaults authorize movement.
+/* M1M1: opt-in single bench, two-drive CONFIG or four-drive CONFIG4.
+ * No defaults authorize movement.
  * CiA402 SDO control avoids reliance on unverified PDO mappings.
  * All calls run on the main loop. Call tick at least every 10 ms.
  */
@@ -10,8 +11,9 @@ typedef int (*M1_MotionSend)(void *, const M1_Frame *);
 typedef void (*M1_MotionEmit)(void *, const char *);
 typedef void (*M1_MotionFlush)(void *);
 typedef struct {
-    uint8_t nodes[2];
-    int signs[2];
+    uint8_t nodes[4]; /* left front, right front, left rear, right rear */
+    int signs[4];
+    uint8_t motor_count;
     uint32_t units_num, units_den, accel, decel, quick_decel;
     uint32_t si_velocity, factor_num, factor_den;
     double limit_rpm;
@@ -35,9 +37,9 @@ typedef struct {
     M1_MotionEmit emit;
     M1_MotionFlush flush;
     M1_MotionConfig config;
-    M1_MotionNode nodes[2];
+    M1_MotionNode nodes[4];
     M1_MotionState state;
-    M1_MotionOp ops[80], current;
+    M1_MotionOp ops[128], current;
     unsigned count, cursor, poll_cursor;
     uint32_t now, sent_at, quiet_until, operation_at, command_at, report_at, sequence;
     uint32_t request_sequence, operation_sequence;

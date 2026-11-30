@@ -51,7 +51,7 @@ STM32CubeProgrammer 選 **ST-LINK / SWD → Connect → 開啟上述 HEX → Dow
 燒錄後板子上電仍為被動狀態，不會自行啟動馬達。若停在 debugger 的 main 中斷點，須 Resume 才開始接受串列命令。
 CubeMX 再生會改寫 `.cproject`；再次執行上述設定工具。工具恢復的是 Git 中既有的 ADC 依賴，不修改馬達參數，也不會燒錄或啟動馬達。
 
-新版本 boot 訊息包含 `firmware=m1-motion-10` 與 `bench_max_rpm=4000`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-30 單顆實測使用 COM3，重新插接後仍應確認實際埠號。UART 是 115200，不是 CAN 的 1 Mbps。
+新版本 boot 訊息包含 `firmware=m1-motion-11`、`quad=1` 與 `bench_max_rpm=4000`，單顆 bench 仍相容。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-30 單顆實測使用 COM3，重新插接後仍應確認實際埠號。UART 是 115200，不是 CAN 的 1 Mbps。
 不可同時讓其他串列工具或診斷 monitor 開啟此 COM 埠。
 
 ## 1. 先讀狀態，不使能也不轉動
