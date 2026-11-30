@@ -1,6 +1,8 @@
 # M1：C2 Remote Control 至左右差速驅動
 
-軟體控制鏈已實作，尚未燒錄或驗證實車。實機 node ID、轉向、速度比例、CAN 收發器與 Control Mode 均由使用者回覆為「未確認」，所以交付設定的 `commissioning_verified` 為 false，不能啟動馬達。
+軟體控制鏈已實作，C2 整車鏈路尚未實機驗證。2026-11-30 已燒錄 STM32 運動版，並完成 Windows 對單顆 CAN node 2 的正反轉、速度／位置回授及停止失能驗證；CAN 1 Mbps、SN65HVD230、Control Mode 5 已確認。細節與起訖角度見 [單顆實測紀錄](windows-single-motor-test.md)。
+
+雙輪 node ID、車輛前進方向對應與整車條件仍未確認。codebase 整合位於 `feature/m1_controller_vivian_20261125`，目前工作目錄分支為 `integration/person_following-rtk-speaker`；feature 分支的正式 YAML 仍是佔位值且 `commissioning_verified=false`，尚未套用本次實測設定或部署。下列早期建置／未驗證項目描述需依最新單顆紀錄區分，不可將 bench 通過當作 C2 整車已可用。
 
 ## 控制鏈
 
@@ -27,7 +29,7 @@ C2 的右方向鍵／yaw 滑桿右推會送正 normalized yaw，因此本機型�
 - ARM 確認節點失能、靜止並寫入零目標後，先送指定 node 的 NMT Start，再進行 CiA402 使能；DISARM／ESTOP 確認停轉失能後送指定 node 的 NMT Pre-operational。NMT 日誌只表示送出，不冒充節點心跳確認；不廣播、不重置節點。
 - ARM 先讀 RAM Control Mode = 5、60A9、6096:1/2，核對與校正設定一致；再確認兩輪 disabled、無錯誤且速度為零，寫入零目標／速度模式／加減速，依 CiA402 狀態逐步使能。
 - MOVE 回覆 `targets_written` 代表左右目標均收到 SDO ACK，不代表已達速度。SDO 左右更新是依序進行，不保證同一硬體時刻生效。
-- STOP 等待零目標寫入之後讀回的左右 606C = 0 及 6041 bit 12；回覆 `standstill_feedback` 只代表驅動器回報靜止。DISARM／ESTOP 再確認兩輪 disabled。
+- STOP 等待零目標寫入之後的新回授；6041 可由 bit 12 或 Switch On Disabled 通過狀態檢查，仍需 606C = 0。回覆 `standstill_feedback` 只代表驅動器回報靜止。DISARM／ESTOP 再確認兩輪 disabled。
 - STM32 非零命令 500 ms 未更新、SDO 100 ms 未回覆、回授過期、EMCY、驅動器重啟、CAN bus-off 或 UART 丟資料都會鎖住運動，並盡力送兩輪零速／Quick Stop。需要明確 DISARM → ARM 才可重新運轉。
 - 主機驗證 session、遞增命令序號、命令名稱及 accepted → complete；命令確認失敗會阻擋後續運動。STOP 能中止尚未完成的 ARM。
 - 使用既有手動控制所有權與 300 ms 輸入 watchdog。沒有新增繞過 runtime 的搖桿直通捷徑。

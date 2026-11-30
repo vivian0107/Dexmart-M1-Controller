@@ -161,6 +161,18 @@ python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 50
 
 此功能只修改 Windows Python 工具，沿用已燒錄的 `m1-motion-8` 的只讀查詢，不需重新燒錄。新增正／反向角度與計數器跨界測試，全六項測試通過；實機只讀檢查也確認每圈位置單位為 10000，靜止時起訖位置差為 0。新的動態轉角量測仍待現場執行。
 
+### 最新實機驗證結果與剩餘項目
+
+後續使用者已完成正／反向 `--rpm +/-10 --seconds 1 --measure-angle`，並回報兩方向皆目視轉動。正向位置差 `1819`，馬達軸角度 `65.484°`；反向位置差 `-1949`，角度 `-70.164°`。兩方向 demand 為 `+/-1500 raw`，實際速度有非零同向回覆，最後均確認速度 0 及失能。依現有設定換算約為 +/-9 motor rpm；外部 10:1 減速後的輸出角度約 +6.5484°／-7.0164°。此為編碼器及設定換算，未作獨立轉速計或刻度盤校準。固定時間速度控制不保證正反轉角完全相同。
+
+目前單顆 CAN node 2 的 Windows → STM32 → M1 實機控制、速度／位置回授、正反轉及停止失能已通過。距離 C2 控制整車仍有：
+
+- 雙輪實際 node ID 與正向符號配置、同時運轉及差速方向驗證；目前只確認一顆 node 2。
+- codebase 的 M1 整合位於 `feature/m1_controller_vivian_20261125`；目前工作目錄是 `integration/person_following-rtk-speaker`。M1 YAML 的左右節點、方向、速度比例與 profile 等仍為未確認佔位值，`commissioning_verified=false`，尚未完成部署及 C2 Remote Control 實機鏈路驗證。
+- 低速量化／追蹤精度核對；1 rpm 測試為零，10 rpm 命令的主要回授約9 rpm，不能直接把要求值當實際速度。
+- USB／CAN 斷線、STM32 重啟、STO 與實際停車行為驗證；一般主迴圈 watchdog 不能保證 MCU 完全掛住或 CAN 已斷時仍可把停車指令送達。
+- 電池 R1/R2、實測電壓校正及 SOC 來源尚未完成。現有 unknown-battery/readiness 策略仍可能阻擋 C2 啟動；bench 通過不代表這項整車條件已解決。
+
 60FF 的單位由驅動器設定決定，手冊未保證是 rpm。需要從實機／原廠確認 `raw = motor_rpm × N/D`，不可將模擬測試的 1/1 當成實機值。
 
 ```powershell
