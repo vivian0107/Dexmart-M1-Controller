@@ -51,7 +51,7 @@ STM32CubeProgrammer 選 **ST-LINK / SWD → Connect → 開啟上述 HEX → Dow
 燒錄後板子上電仍為被動狀態，不會自行啟動馬達。若停在 debugger 的 main 中斷點，須 Resume 才開始接受串列命令。
 CubeMX 再生會改寫 `.cproject`；再次執行上述設定工具。工具恢復的是 Git 中既有的 ADC 依賴，不修改馬達參數，也不會燒錄或啟動馬達。
 
-新版本 boot 訊息包含 `firmware=m1-motion-9` 與 `bench_limit=1`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-30 單顆實測使用 COM3，重新插接後仍應確認實際埠號。UART 是 115200，不是 CAN 的 1 Mbps。
+新版本 boot 訊息包含 `firmware=m1-motion-10` 與 `bench_max_rpm=4000`。COM7 是下列範例的佔位埠，須改成 **NUCLEO 的 ST-LINK Virtual COM Port**；不是原廠 USB-to-UART 的埠。2026-11-30 單顆實測使用 COM3，重新插接後仍應確認實際埠號。UART 是 115200，不是 CAN 的 1 Mbps。
 不可同時讓其他串列工具或診斷 monitor 開啟此 COM 埠。
 
 ## 1. 先讀狀態，不使能也不轉動
@@ -198,7 +198,7 @@ CAN 斷線或 MCU 完全掛住時，軟體無法保證停止指令送達，須�
 
 ## 固定空載馬達：提高單顆測試速度
 
-`m1-motion-9` 新增明確指定的測試上限；預設仍是 10 motor rpm。Python 與 STM32 都必須更新。此模式用於已固定、沒有車輪或負載的單顆馬達；先完成新 M1 的單位核對及 10 rpm 正反轉、停止確認，再依序測 30、60、100 motor rpm，每次 1 秒，確認停止後才進行下一次。
+`m1-motion-10` 將可指定的單顆測試上限提高到使用者確認的 4000 motor rpm；預設仍是 10 motor rpm。Python 與 STM32 都必須更新。此模式用於已固定、沒有車輪或負載的單顆馬達；先完成新 M1 的單位核對及 10 rpm 正反轉、停止確認，再從 30、60、100 motor rpm 逐步提高，每次確認停止後才進行下一次。較高轉速尚未經實機驗證。
 
 ```powershell
 python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 500/3 --bench-max-rpm 30 --rpm 30 --seconds 1 --measure-angle
@@ -206,4 +206,6 @@ python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 50
 
 上例比例只適用於已核對為原先 `500/3` 的控制器。30 rpm 為馬達軸每秒半圈；100 rpm 為每秒約 1.67 圈。反轉時使用負的 `--rpm`，`--bench-max-rpm` 保持正值。下一階段須同時調整上限及目標，例如 `--bench-max-rpm 60 --rpm 60`。不變更加減速設定、正式雙輪 CONFIG、主機失聯 watchdog、確認零速／失能流程或馬達參數。
 
-額外的 `BENCH_LIMIT <10..100>` 只在 BENCH_CONFIG 完成、已提供速度比例且尚未 ARM 的 OFF 狀態可用。兩端均檢查指定上限，STM32 硬上限 100 rpm；新 session／重新 BENCH_CONFIG 不沿用較高上限。舊韌體會拒絕這個新命令，Python 不會繞過拒絕去使能。單次 Python 仍至多 1.5 秒，STM32 自 ARM 起 2 秒的獨立期限不延長，500 ms 非零命令 watchdog 保留。較高轉速的實際停車時間仍需現場驗證；CAN 中斷時軟體不能保證把停止指令送進 M1，測試時仍須能立即切斷 STO 或主電源。
+額外的 `BENCH_LIMIT <10..4000>` 只在 BENCH_CONFIG 完成、已提供速度比例且尚未 ARM 的 OFF 狀態可用。兩端均檢查指定上限，STM32 硬上限 4000 rpm；新 session／重新 BENCH_CONFIG 不沿用較高上限。舊韌體會拒絕不支援的命令或上限，Python 不會繞過拒絕去使能。單次 Python 仍至多 1.5 秒，STM32 自 ARM 起 2 秒的獨立期限不延長，500 ms 非零命令 watchdog 保留。較高轉速的實際停車時間仍需現場驗證；CAN 中斷時軟體不能保證把停止指令送進 M1，測試時仍須能立即切斷 STO 或主電源。
+
+這只提高測試程式允許的目標，不寫入 M1 的最大速度限制或變更加減速。實際轉速可能因原有速度限制、加速斜坡及短轉期限而低於目標，應看 `actual_rpm` 回授；不能將命令成功視為已達 4000 rpm。正式雙輪 CONFIG 原有最高 4000 rpm 檢查不變，實車設定也不會因本次修改自行提高。

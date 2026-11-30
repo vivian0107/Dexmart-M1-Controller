@@ -252,7 +252,7 @@ def main():
     parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
     parser.add_argument("--rpm", type=float, default=10)
     parser.add_argument("--bench-max-rpm", type=float, default=10,
-                        help="explicit single-motor test ceiling, 10..100 motor rpm; above 10 requires m1-motion-9 firmware")
+                        help="explicit single-motor test ceiling, 10..4000 motor rpm; above 100 requires m1-motion-10 firmware")
     parser.add_argument("--seconds", type=float, default=1)
     parser.add_argument("--measure-angle", action="store_true", help="with --run: read 6064 before/after and report motor angle from 6091/6092")
     parser.add_argument("--raw", action="store_true", help="print STM32 protocol lines")
@@ -261,8 +261,8 @@ def main():
         parser.error("--measure-angle requires --run")
     if not 1 <= args.node <= 127:
         parser.error("node must be 1..127")
-    if not math.isfinite(args.bench_max_rpm) or not 10 <= args.bench_max_rpm <= 100:
-        parser.error("--bench-max-rpm must be within 10..100 motor rpm")
+    if not math.isfinite(args.bench_max_rpm) or not 10 <= args.bench_max_rpm <= 4000:
+        parser.error("--bench-max-rpm must be within 10..4000 motor rpm")
     if args.bench_max_rpm != 10 and not args.run:
         parser.error("--bench-max-rpm above 10 requires --run")
     if not math.isfinite(args.rpm) or not 0 < abs(args.rpm) <= args.bench_max_rpm or not math.isfinite(args.seconds) or not 0 < args.seconds <= 1.5:

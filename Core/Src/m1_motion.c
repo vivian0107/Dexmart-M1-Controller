@@ -180,7 +180,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-9 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-10 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -419,7 +419,7 @@ static void command(M1_Motion *m, const char *line) {
     if(!strcmp(verb,"BENCH_LIMIT")) {
         double limit;
         if(!m->bench || !m->config.commissioned || m->state!=M1_OFF ||
-            sscanf(line+used,"%lf %c",&limit,&extra)!=1 || !isfinite(limit) || limit<10 || limit>100) {
+            sscanf(line+used,"%lf %c",&limit,&extra)!=1 || !isfinite(limit) || limit<10 || limit>4000) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_bench_limit"); return;
         }
         m->config.limit_rpm=limit;

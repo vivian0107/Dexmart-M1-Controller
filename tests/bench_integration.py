@@ -46,8 +46,9 @@ class SimulatorPort:
 
 def run(path):
     # Invalid speeds must fail before opening a serial port or sending ARM.
-    for options in (["--rpm", "30"], ["--bench-max-rpm", "101"],
-                    ["--bench-max-rpm", "nan"], ["--bench-max-rpm", "30", "--rpm", "31"]):
+    for options in (["--rpm", "30"], ["--bench-max-rpm", "4001"],
+                    ["--bench-max-rpm", "nan"], ["--bench-max-rpm", "30", "--rpm", "31"],
+                    ["--bench-max-rpm", "4000", "--rpm", "-4001"]):
         args = ["m1_bench.py", "--port", "simulator", "--run", "--confirmed-units-per-rpm", "500/3", *options]
         with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("serial opened")))}), \
                 patch.object(sys, "argv", args), redirect_stderr(io.StringIO()):
@@ -129,7 +130,7 @@ def run(path):
     finally:
         port.close()
 
-    for rpm in (10, -10, 30, -100):
+    for rpm in (10, -10, 30, -100, 4000, -4000):
         port = SimulatorPort(path)
         try:
             captured = io.StringIO()
