@@ -27,7 +27,8 @@ static int transmit(void *unused, const M1_Frame *f) {
     (void)unused;
     if(!m1_motion_frame_allowed(f) || HAL_FDCAN_GetTxFifoFreeLevel(bus)==0) return 0;
     h.Identifier=f->id; h.IdType=FDCAN_STANDARD_ID; h.TxFrameType=FDCAN_DATA_FRAME;
-    h.DataLength=FDCAN_DLC_BYTES_8; h.ErrorStateIndicator=FDCAN_ESI_ACTIVE;
+    h.DataLength=f->length==2?FDCAN_DLC_BYTES_2:FDCAN_DLC_BYTES_8;
+    h.ErrorStateIndicator=FDCAN_ESI_ACTIVE;
     h.BitRateSwitch=FDCAN_BRS_OFF; h.FDFormat=FDCAN_CLASSIC_CAN;
     h.TxEventFifoControl=FDCAN_NO_TX_EVENTS; h.MessageMarker=0;
     if(HAL_FDCAN_AddMessageToTxFifoQ(bus,&h,f->data)!=HAL_OK) return 0;

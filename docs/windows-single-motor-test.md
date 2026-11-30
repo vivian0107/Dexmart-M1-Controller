@@ -107,6 +107,20 @@ python tools/m1_bench.py --port COM3 --node 2 --run --confirmed-units-per-rpm 50
 
 若實際速度全程為零，Python 會先執行 `DISARM` 並確認零速／失能，再回報測試失敗；其他執行錯誤也會嘗試取得同樣的停止證據。若清理無法確認，會明確輸出 `Cleanup unconfirmed` 並送出最後一次 ESTOP。先保留原本的低速值取得這些證據，不以增加轉速猜測原因。
 
+下一輪實測確認 `target_raw = 166`、`demand_raw = 0`、`actual_raw = 0`，並已完成失能確認。新增的 `--limits` 可在失能時只讀查詢控制字、速度上限、停止選項及相關 RAM 參數，遇到不支援的物件會保留 SDO abort。
+
+```powershell
+python tools/m1_bench.py --port COM3 --node 2 --limits --raw
+```
+
+2026-11-30 實機只讀結果：`607F = 600000`、`6080 = 600000`、`6081 = 500000`，沒有讀到零速度上限；`605A = 2`、`605D = 1`、`1017 = 0`；`6086` 不支援 (`0x06020000`)。原廠 `M01VDU1_V0400_Note_CH.mdi2` 把 02-02 的 85 rpm 下限說明為類比／脈波輸入範圍，未證明它適用於 CiA402 PV，故未修改它。
+
+`m1-motion-6` 補上 CANopen 網路狀態切換：ARM 先確認指定節點失能、靜止並寫入零目標，再逐一送出指定 node 的 NMT Start (`CAN ID 0, DLC 2, data 01 <node>`)，接著執行 CiA402 使能。DISARM／ESTOP 確認停轉及失能後，再送指定 node 的 NMT Pre-operational (`80 <node>`)。STOP 仍維持 ready，不切回 Pre-operational。啟動與只讀查詢不會送 NMT；拒絕廣播、重置或任意 CAN 訊框。NMT 本身沒有 SDO ACK，日誌 `NMT ... status=sent` 只代表已交給 CAN 傳送端，不等於已收到 Operational 心跳；此實機 `1017 = 0` 不會定期發送心跳。
+
+手冊 p.32–34 區分 NMT 網路狀態與 CiA402 狀態；SDO 在 Pre-operational 仍可回覆。先前程式只完成 CiA402 使能，沒有送 NMT Start，這是本次補足的流程。尚不能把它宣稱為零速度需求的已證實根因，需用同一低速命令的實機 demand／actual 回覆及現場轉動結果驗證。
+
+本版已完成六項自動測試、CubeIDE Debug 原生建置（0 errors / 0 warnings）、ST-LINK 下載與 verify。實機 COM3/node 2 的 `--enable` 也已通過：日誌包含指定 node 2 的 NMT Start、零速 Operation Enabled、確認失能及 NMT Pre-operational；非零速度仍待現場測試。
+
 60FF 的單位由驅動器設定決定，手冊未保證是 rpm。需要從實機／原廠確認 `raw = motor_rpm × N/D`，不可將模擬測試的 1/1 當成實機值。
 
 ```powershell

@@ -84,6 +84,11 @@ static void add(M1_Motion *m, unsigned slot, uint16_t index, uint8_t sub,
 static void pair_write(M1_Motion *m, uint16_t index, uint32_t value, uint8_t size) {
     unsigned i; for(i=0;i<drive_count(m);++i) add(m,i,index,0,size,1,value,0,0);
 }
+static void pair_nmt(M1_Motion *m, M1_NmtCommand command) {
+    unsigned i;
+    /* Index zero is an internal queue marker, never an SDO request. */
+    for(i=0;i<drive_count(m);++i) add(m,i,0,0,0,1,(uint32_t)command,0,0);
+}
 static void pair_state(M1_Motion *m, uint16_t expected) {
     unsigned i; for(i=0;i<drive_count(m);++i) add(m,i,0x6041,0,2,0,expected,0x006f,1);
 }
@@ -114,6 +119,9 @@ static void arm(M1_Motion *m, uint32_t seq) {
         add(m,s,0x606c,0,4,0,0,0xffffffffu,1);
     }
     pair_write(m,0x60ff,0,4);
+    /* SDO replies and the CiA402 statusword do not establish the CANopen
+     * network state. Start only the selected, disabled, zero-target nodes. */
+    pair_nmt(m,M1_NMT_START);
     pair_write(m,0x6083,m->config.accel,4);
     pair_write(m,0x6084,m->config.decel,4);
     pair_write(m,0x6085,m->config.quick_decel,4);
@@ -139,6 +147,7 @@ static void stop(M1_Motion *m, uint32_t seq, const char *verb, int disable) {
     }
     if(disable) { pair_write(m,0x6040,M1_CW_DISABLE_VOLTAGE,2); pair_state(m,0x0040); }
     sample_ops(m);
+    if(disable) pair_nmt(m,M1_NMT_PRE_OPERATIONAL);
 }
 static void complete(M1_Motion *m) {
     unsigned s;
@@ -169,7 +178,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-4 passive=1 bench=1 units=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-6 passive=1 bench=1 units=1 limits=1 nmt=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -197,6 +206,17 @@ void m1_motion_tick(M1_Motion *m, uint32_t now) {
         unsigned c=m->poll_cursor++%(4*count), field=c/count;
         m->current=(M1_MotionOp){indices[field],(uint8_t)(c%count),0,sizes[field],0,0,0,0};
     }
+    if(!m->current.index) {
+        char line[160];
+        r=m1_nmt(m->config.nodes[m->current.node],(M1_NmtCommand)m->current.value,&f);
+        if(r!=M1_OK || !m->send || !m->send(m->user,&f)) { fail(m,"can_send_failed"); return; }
+        snprintf(line,sizeof(line),"M1M1 NMT session=%s seq=%lu node=%u command=%lu status=sent",
+            m->session,(unsigned long)m->operation_sequence,m->config.nodes[m->current.node],(unsigned long)m->current.value);
+        output(m,line);
+        /* NMT commands have no SDO acknowledgement. A queued send is not a
+         * heartbeat confirmation; the subsequent drive feedback is separate. */
+        ++m->cursor; m->quiet_until=now+2; return;
+    }
     if(m->current.write)
         r=m1_sdo_write(m->config.nodes[m->current.node],m->current.index,m->current.sub,m->current.value,m->current.size,&f);
     else r=m1_sdo_read(m->config.nodes[m->current.node],m->current.index,m->current.sub,&f);
@@ -221,9 +241,9 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
     if(now-m->sent_at>=SDO_MS) { m1_motion_tick(m,now); return; }
     result=m1_sdo_reply(f,m->config.nodes[o->node],o->index,o->sub,o->write,&reply);
     if(result==M1_UNRELATED_FRAME) return;
-    /* Optional Factor Group objects vary with drive firmware. Record an
+    /* Optional unit/limit objects vary with drive firmware. Record an
      * explicit abort and continue this read-only inventory, never invent data. */
-    if(result==M1_SDO_ABORT && m->inspecting && !strcmp(m->verb,"UNITS")) {
+    if(result==M1_SDO_ABORT && m->inspecting && strcmp(m->verb,"INSPECT")) {
         char line[200];
         snprintf(line,sizeof(line),"M1M1 READ_ERROR session=%s seq=%lu index=%u sub=%u abort=%lu",
             m->session,(unsigned long)m->operation_sequence,o->index,o->sub,(unsigned long)reply.abort_code);
@@ -317,7 +337,7 @@ static void command(M1_Motion *m, const char *line) {
         stop(m,(uint32_t)seq,verb,strcmp(verb,"STOP")!=0 || m->state!=M1_READY); return;
     }
     if(m->operation) { ack_to(m,session,(uint32_t)seq,verb,"rejected","busy"); return; }
-    if(!strcmp(verb,"INSPECT") || !strcmp(verb,"UNITS")) {
+    if(!strcmp(verb,"INSPECT") || !strcmp(verb,"UNITS") || !strcmp(verb,"LIMITS")) {
         unsigned node;
         static const M1_MotionOp reads[]={
             {0x303d,0,0x0b,2,0,0,0,0},{0x1001,0,0,1,0,0,0,0},
@@ -332,7 +352,15 @@ static void command(M1_Motion *m, const char *line) {
             {0x6091,0,1,4,0,0,0,0},{0x6091,0,2,4,0,0,0,0},
             {0x6092,0,1,4,0,0,0,0},{0x6092,0,2,4,0,0,0,0}
         };
+        static const M1_MotionOp limits[]={
+            {0x6040,0,0,2,0,0,0,0},
+            {0x607f,0,0,4,0,0,0,0},{0x6080,0,0,4,0,0,0,0},{0x6081,0,0,4,0,0,0,0},
+            {0x605a,0,0,2,0,0,0,0},{0x605d,0,0,2,0,0,0,0},{0x6086,0,0,2,0,0,0,0},
+            {0x303e,0,1,2,0,0,0,0},{0x303e,0,2,2,0,0,0,0},{0x303d,0,14,2,0,0,0,0},
+            {0x3045,0,17,2,0,0,0,0},{0x1017,0,0,2,0,0,0,0}
+        };
         const int query_units=!strcmp(verb,"UNITS");
+        const int query_limits=!strcmp(verb,"LIMITS");
         if(m->configured || m->state!=M1_OFF || !m->link_ok ||
             sscanf(line+used,"%u %c",&node,&extra)!=1 || node<1 || node>127) {
             ack_to(m,session,(uint32_t)seq,verb,"rejected","invalid_inspection"); return;
@@ -340,8 +368,9 @@ static void command(M1_Motion *m, const char *line) {
         cancel_pending(m); memset(&m->config,0,sizeof(m->config)); memset(m->nodes,0,sizeof(m->nodes));
         m->config.nodes[0]=(uint8_t)node; m->bench=1; m->inspecting=1; m->configured=1;
         begin(m,(uint32_t)seq,verb);
-        memcpy(m->ops,query_units?units:reads,query_units?sizeof(units):sizeof(reads));
-        m->count=query_units?sizeof(units)/sizeof(units[0]):sizeof(reads)/sizeof(reads[0]); return;
+        memcpy(m->ops,query_limits?limits:query_units?units:reads,
+            query_limits?sizeof(limits):query_units?sizeof(units):sizeof(reads));
+        m->count=query_limits?sizeof(limits)/sizeof(limits[0]):query_units?sizeof(units)/sizeof(units[0]):sizeof(reads)/sizeof(reads[0]); return;
     }
     if(!strcmp(verb,"BENCH_CONFIG")) {
         M1_MotionConfig c; unsigned node; int verified;
@@ -430,6 +459,9 @@ void m1_motion_input(M1_Motion *m, uint8_t b) {
 }
 int m1_motion_frame_allowed(const M1_Frame *f) {
     uint16_t index; uint8_t cmd;
+    if(f && f->id==0 && f->length==2)
+        return (f->data[0]==M1_NMT_START || f->data[0]==M1_NMT_PRE_OPERATIONAL) &&
+            f->data[1]>=1 && f->data[1]<=127;
     if(!f || f->id<0x601 || f->id>0x67f || f->length!=8) return 0;
     cmd=f->data[0]; index=(uint16_t)(f->data[1]|((uint16_t)f->data[2]<<8));
     if(cmd==0x40) return 1;

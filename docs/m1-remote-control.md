@@ -24,6 +24,7 @@ C2 的右方向鍵／yaw 滑桿右推會送正 normalized yaw，因此本機型�
 ## 已完成行為
 
 - M1 驅動器以 SDO 存取 6040、6060、60FF、6083、6084、6085，逐筆確認左右回覆；不依賴未確認的 PDO mapping，也不寫 EEPROM、Factor Group 或自動清故障。
+- ARM 確認節點失能、靜止並寫入零目標後，先送指定 node 的 NMT Start，再進行 CiA402 使能；DISARM／ESTOP 確認停轉失能後送指定 node 的 NMT Pre-operational。NMT 日誌只表示送出，不冒充節點心跳確認；不廣播、不重置節點。
 - ARM 先讀 RAM Control Mode = 5、60A9、6096:1/2，核對與校正設定一致；再確認兩輪 disabled、無錯誤且速度為零，寫入零目標／速度模式／加減速，依 CiA402 狀態逐步使能。
 - MOVE 回覆 `targets_written` 代表左右目標均收到 SDO ACK，不代表已達速度。SDO 左右更新是依序進行，不保證同一硬體時刻生效。
 - STOP 等待零目標寫入之後讀回的左右 606C = 0 及 6041 bit 12；回覆 `standstill_feedback` 只代表驅動器回報靜止。DISARM／ESTOP 再確認兩輪 disabled。

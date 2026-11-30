@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from m1_bench import BenchLink, inspect_profile, unit_inventory, run_feedback, main
+from m1_bench import BenchLink, inspect_profile, unit_inventory, limit_inventory, run_feedback, main
 
 
 class SimulatorPort:
@@ -64,6 +64,10 @@ def run(path):
             raise AssertionError("missing unit object accepted")
         except RuntimeError:
             pass
+        link.request("LIMITS 1")
+        limits = limit_inventory(link.readbacks, link.read_errors)
+        assert limits["max_profile_velocity"] == 500000 and limits["ram_speed_lower"] == 85
+        assert limits["producer_heartbeat_ms"] == 0
         common = f"{profile['accel']} {profile['decel']} {profile['quick']} {profile['si_velocity']} {profile['factor_num']} {profile['factor_den']}"
         link.request(f"BENCH_CONFIG 1 0 0 {common} 0")
         before = link.state_sequence

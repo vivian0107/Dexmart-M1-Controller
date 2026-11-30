@@ -20,6 +20,7 @@ typedef struct {
     uint16_t sw[2];
     int32_t target[2],velocity[2];
     uint8_t mode[2],error[2],drop[2];
+    uint8_t nmt[2];
     int mismatch,abort_target,abort_units,ignore_target,stuck,stdio_mode;
     char log[65536]; size_t log_size;
 } Rig;
@@ -30,7 +31,18 @@ static void put(uint8_t *p,uint32_t v) { unsigned i; for(i=0;i<4;++i) p[i]=(uint
 static int send_frame(void *user,const M1_Frame *f) {
     Rig *r=user;
     assert(m1_motion_frame_allowed(f)); assert(r->head-r->tail<128);
-    if(r->one_node_only) assert(f->id==0x600u+(unsigned)r->one_node_only);
+    if(r->one_node_only) {
+        if(f->id==0) assert(f->data[1]==(unsigned)r->one_node_only);
+        else assert(f->id==0x600u+(unsigned)r->one_node_only);
+    }
+    if(f->id==0 && f->data[0]==M1_NMT_START) {
+        unsigned slot=f->data[1]-1u;
+        assert(slot<2 && !(r->sw[slot]&4u) && !r->target[slot]);
+    }
+    if(f->id==0 && f->data[0]==M1_NMT_PRE_OPERATIONAL) {
+        unsigned slot=f->data[1]-1u;
+        assert(slot<2 && (r->sw[slot]&0x6fu)==0x40 && !r->velocity[slot]);
+    }
     if(f->data[0]!=0x40) ++r->writes;
     r->queue[r->head++%128]=*f; ++r->sends;
     if(f->data[0]!=0x40 && f->data[1]==0x40 && f->data[2]==0x60 && f->data[4]==15) ++r->enables;
@@ -49,6 +61,12 @@ static void initialize(Rig *r) {
     m1_motion_init(&r->m,send_frame,emit,flush,r); m1_motion_transport(&r->m,1);
 }
 static void reply(Rig *r,const M1_Frame *f) {
+    if(f->id==0) {
+        unsigned slot=f->data[1]-1u;
+        if(slot<2 && !r->drop[slot])
+            r->nmt[slot]=(uint8_t)(f->data[0]==M1_NMT_START?5:127);
+        return;
+    }
     unsigned node=(unsigned)(f->id-0x601),size=4;
     uint16_t index=(uint16_t)(f->data[1]|((uint16_t)f->data[2]<<8));
     uint32_t v=value(f->data+4); M1_Frame answer=*f;
@@ -58,7 +76,7 @@ static void reply(Rig *r,const M1_Frame *f) {
         answer.data[0]=0x60;
         if(index==0x60ff) {
             if(r->abort_target && v) { answer.data[0]=0x80; put(answer.data+4,0x06090030); }
-            else if(!r->ignore_target) { r->target[node]=(int32_t)v; if(!r->stuck) r->velocity[node]=(int32_t)v; }
+            else if(!r->ignore_target) { r->target[node]=(int32_t)v; if(!r->stuck && r->nmt[node]==5) r->velocity[node]=(int32_t)v; }
         }
         if(index==0x6060) r->mode[node]=(uint8_t)v;
         if(index==0x6040) {
@@ -70,13 +88,22 @@ static void reply(Rig *r,const M1_Frame *f) {
         }
     } else {
         switch(index) {
-            case 0x303d: v=r->mismatch?4:5; size=2; break;
+            case 0x303d: v=f->data[3]==11?(r->mismatch?4:5):0; size=2; break;
             case 0x60a9: v=0xfd010300u; break;
             case 0x60a8: v=0xfd010000u; break;
             case 0x608f: case 0x6090: v=f->data[3]==1?10000:1; break;
             case 0x6091: case 0x6092: v=1; break;
             case 0x6096: v=1; break;
-            case 0x60ff: case 0x606b: v=(uint32_t)r->target[node]; break;
+            case 0x60ff: v=(uint32_t)r->target[node]; break;
+            case 0x606b: v=r->nmt[node]==5?(uint32_t)r->target[node]:0; break;
+            case 0x6040: v=0; size=2; break;
+            case 0x607f: v=500000; break;
+            case 0x6080: v=4000; break;
+            case 0x6081: v=0; break;
+            case 0x605a: v=2; size=2; break;
+            case 0x605d: v=1; size=2; break;
+            case 0x6086: case 0x1017: case 0x3045: v=0; size=2; break;
+            case 0x303e: v=f->data[3]==1?3000:85; size=2; break;
             case 0x6083: case 0x6084: v=100; break;
             case 0x6085: v=200; break;
             case 0x6041: v=r->sw[node]|(r->velocity[node]==0?0x1000u:0); size=2; break;
@@ -221,6 +248,12 @@ static void tests(void) {
     assert(!r.writes && !r.enables && !r.m.configured && r.m.state==M1_OFF);
     assert(strstr(r.log,"cmd=UNITS status=failed reason=sdo_timeout"));
 
+    initialize(&r); r.one_node_only=2;
+    input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 LIMITS 2\n"); advance(&r,400);
+    assert(!r.writes && !r.enables && !r.m.configured && r.m.state==M1_OFF);
+    assert(strstr(r.log,"cmd=LIMITS status=complete reason=inspected"));
+    assert(strstr(r.log,"index=24703 sub=0 size=4 value=500000"));
+
     /* The commissioned bench drive now has CAN node 2; UART SubID 17 is unrelated. */
     initialize(&r); r.one_node_only=2; r.drop[0]=1;
     input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 INSPECT 2\n"); advance(&r,400);
@@ -228,6 +261,8 @@ static void tests(void) {
     assert(strstr(r.log,"cmd=INSPECT status=complete reason=inspected"));
     input(&r,"M1M1 bench002 3 BENCH_CONFIG 2 1 1 100 100 200 4244701952 1 1 1\n");
     input(&r,"M1M1 bench002 4 ARM\n"); advance(&r,400); assert(r.m.state==M1_READY);
+    assert(r.nmt[1]==5 && !r.nmt[0]);
+    assert(strstr(r.log,"node=2 command=1 status=sent"));
     input(&r,"M1M1 bench002 5 RPM -10\n"); advance(&r,100);
     assert(r.target[1]==-10 && r.velocity[1]==-10 && !r.target[0]);
     assert(strstr(r.log,"index=24831 sub=0 size=4 value=4294967286"));
@@ -238,6 +273,14 @@ static void tests(void) {
     assert(r.target[1]==10 && r.velocity[1]==10 && !r.target[0]);
     input(&r,"M1M1 bench002 8 DISARM\n"); advance(&r,500);
     assert(r.m.state==M1_OFF && !r.velocity[1] && !r.target[1]);
+    assert(r.nmt[1]==127 && !r.nmt[0]);
+    assert(strstr(r.log,"node=2 command=128 status=sent"));
+
+    { M1_Frame f={0,2,{1,2,0,0,0,0,0,0}};
+      assert(m1_motion_frame_allowed(&f));
+      f.data[1]=0; assert(!m1_motion_frame_allowed(&f));
+      f.data[1]=2; f.data[0]=129; assert(!m1_motion_frame_allowed(&f));
+      f.data[0]=128; assert(m1_motion_frame_allowed(&f)); }
 
     initialize(&r); r.one_node_only=2;
     input(&r,"M1M1 bench002 1 HELLO\nM1M1 bench002 2 BENCH_CONFIG 2 500 3 100 100 200 4244701952 1 1 1\n");

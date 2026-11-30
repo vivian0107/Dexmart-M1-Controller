@@ -74,7 +74,7 @@ class BenchLink:
     def request(self, command, timeout=3.5):
         self.sequence += 1
         seq, verb = self.sequence, command.split()[0]
-        if verb in {"INSPECT", "UNITS"}:
+        if verb in {"INSPECT", "UNITS", "LIMITS"}:
             self.readbacks.clear()
             self.read_errors.clear()
         self.port.write(f"M1M1 {self.session} {seq} {command}\n".encode("ascii"))
@@ -89,10 +89,10 @@ class BenchLink:
             f = fields(line)
             if f.get("session") != self.session or f.get("seq") != str(seq):
                 continue
-            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS", "RPM"}:
+            if line.startswith("M1M1 READ ") and verb in {"INSPECT", "UNITS", "LIMITS", "RPM"}:
                 index, sub, size, value = (int(f[k]) for k in ("index", "sub", "size", "value"))
                 self.readbacks[(index, sub)] = (value, size)
-            if line.startswith("M1M1 READ_ERROR ") and verb == "UNITS":
+            if line.startswith("M1M1 READ_ERROR ") and verb in {"UNITS", "LIMITS"}:
                 self.read_errors[(int(f["index"]), int(f["sub"]))] = int(f["abort"])
             if not line.startswith("M1M1 ACK ") or set(f) != {"session", "seq", "cmd", "status", "reason"} or f["cmd"] != verb:
                 continue
@@ -102,9 +102,9 @@ class BenchLink:
             elif status in {"failed", "rejected"}:
                 raise RuntimeError(f"{verb}: {status}/{reason}")
             elif status == "complete":
-                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "BENCH_CONFIG": "bench_configured",
+                expected = {"HELLO": "session_open", "INSPECT": "inspected", "UNITS": "inspected", "LIMITS": "inspected", "BENCH_CONFIG": "bench_configured",
                             "ARM": "ready", "RPM": "targets_written", "DISARM": "standstill_feedback"}
-                if reason != expected.get(verb) or (verb in {"INSPECT", "UNITS", "ARM", "RPM", "DISARM"} and not accepted):
+                if reason != expected.get(verb) or (verb in {"INSPECT", "UNITS", "LIMITS", "ARM", "RPM", "DISARM"} and not accepted):
                     continue
                 return
         raise RuntimeError(f"{verb}: acknowledgement timeout")
@@ -162,6 +162,27 @@ def signed32(value):
     return value if value < 0x80000000 else value - 0x100000000
 
 
+def limit_inventory(readbacks, read_errors):
+    expected = {(0x6040, 0): ("controlword", 2), (0x607F, 0): ("max_profile_velocity", 4),
+                (0x6080, 0): ("max_motor_speed", 4), (0x6081, 0): ("profile_velocity", 4),
+                (0x605A, 0): ("quick_stop_option", 2), (0x605D, 0): ("halt_option", 2),
+                (0x6086, 0): ("motion_profile_type", 2), (0x303E, 1): ("ram_speed_upper", 2),
+                (0x303E, 2): ("ram_speed_lower", 2), (0x303D, 14): ("ram_below_min_behavior", 2),
+                (0x3045, 17): ("ram_watch_data_selection", 2), (0x1017, 0): ("producer_heartbeat_ms", 2)}
+    if set(readbacks) & set(read_errors) or (set(readbacks) | set(read_errors)) != set(expected):
+        raise RuntimeError("incomplete or inconsistent limit inventory")
+    result = {}
+    for key, (name, size) in expected.items():
+        if key in read_errors:
+            result[name] = dict(abort=f"0x{read_errors[key]:08X}")
+        else:
+            value, actual_size = readbacks[key]
+            if actual_size != size:
+                raise RuntimeError(f"invalid limit readback size: {key[0]:04X}:{key[1]}")
+            result[name] = value
+    return result
+
+
 def run_feedback(readbacks, expected):
     values = {}
     for index, name in ((0x60FF, "target_raw"), (0x606B, "demand_raw"), (0x606C, "actual_raw")):
@@ -180,6 +201,7 @@ def main():
     parser.add_argument("--node", type=int, default=1)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--units", action="store_true", help="read Factor Group objects; no enable or motion")
+    action.add_argument("--limits", action="store_true", help="read speed limits and control settings; no enable or motion")
     action.add_argument("--enable", action="store_true", help="zero-speed enable/disable; motor may develop holding torque")
     action.add_argument("--run", action="store_true", help="short low-speed run, followed by confirmed disable")
     parser.add_argument("--confirmed-units-per-rpm", type=unit_ratio, help="verified raw units per MOTOR rpm, N or N/D; no default")
@@ -213,6 +235,11 @@ def main():
                 link.request(f"UNITS {args.node}")
                 print(json.dumps(dict(unit_objects=unit_inventory(link.readbacks, link.read_errors)), indent=2))
                 print("Read-only unit inventory complete; raw units per motor rpm still require verification.")
+                return 0
+            if args.limits:
+                link.request(f"LIMITS {args.node}")
+                print(json.dumps(dict(limit_objects=limit_inventory(link.readbacks, link.read_errors)), indent=2))
+                print("Read-only speed limit inventory complete.")
                 return 0
             if not (args.enable or args.run):
                 return 0
