@@ -1,4 +1,5 @@
 #include "m1_battery.h"
+#include "m1_battery_config.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -13,7 +14,7 @@ int main(void) {
     m1_battery_format(&s,"M1M1","testlink",1,110,line,sizeof(line));
     assert(strstr(line,"valid=1 reason=ok") && strstr(line,"vref_mv=3300"));
     assert(!strstr(line,"percent"));
-    m1_battery_format(&s,"M1M1","testlink",2,1101,line,sizeof(line));
+    m1_battery_format(&s,"M1M1","testlink",2,100u+M1_BATTERY_SAMPLE_STALE_MS+1u,line,sizeof(line));
     assert(strstr(line,"valid=0 reason=adc_stale") && strstr(line,"voltage_mv=NA"));
     s=m1_battery_convert(&c,3135,0,1650,0); assert(!s.valid && !strcmp(s.reason,"invalid_reference"));
     s=m1_battery_convert(&c,3135,1500,0,0); assert(!s.valid);

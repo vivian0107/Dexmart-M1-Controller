@@ -2,25 +2,51 @@
 #include "m1_battery_board.h"
 #include "m1_battery_config.h"
 
-/* A0 = CN8 pin 1 = PA0 / ADC1_IN1 (ST UM2505).
- * Single conversions are checked without waiting, so CAN/watchdogs keep running.
- * Long sample time accommodates a divider; actual settling/filtering still needs
- * verification with the final R1/R2 and board reference (JP8).
- */
+/* A0 = CN8 pin 1 = PA0 / ADC1_IN1. ADC1 is owned by this module.
+ * Port 2nd-ugv's distributed samples and trimmed mean, retaining M1's
+ * nonblocking A0/VREFINT conversions and measured reference voltage. */
+typedef struct { uint16_t raw, vref; } BatteryReading;
 static ADC_HandleTypeDef adc;
 static M1_BatterySample sample;
-static uint32_t started_at,next_at,sum_raw,sum_vref;
-static uint8_t initialized,pending,channel,pairs;
+static BatteryReading readings[M1_BATTERY_MAX_SAMPLES];
+static uint32_t started_at,next_at,pair_at,window_at;
+static uint16_t count,a0_raw;
+static uint8_t initialized,pending,channel,window_fault;
 static const M1_BatteryConfig config={R1_OHM,R2_OHM,M1_BATTERY_FULL_MV,M1_BATTERY_DIVIDER_VERIFIED};
 
-static void invalid(const char *reason) {
-    sample.valid=0; sample.reason=reason;
-    pending=0; channel=0; pairs=0; sum_raw=sum_vref=0;
-    next_at=HAL_GetTick()+100;
+static void invalid(const char *reason,uint32_t now) {
+    sample.valid=0; sample.reason=reason; sample.sampled_at=now;
+    pending=0; channel=0; window_fault=1;
+}
+static void finish_window(uint32_t now) {
+    unsigned i,j,trim,kept;
+    uint32_t raw_sum=0,vref_sum=0;
+    if(!window_fault) {
+        if(count<M1_BATTERY_MIN_SAMPLES) invalid("adc_insufficient_samples",now);
+        else {
+            /* Bounded insertion sort (at most 128 pairs), once per window.
+             * Keep each A0 sample paired with its actual reference sample. */
+            for(i=1;i<count;++i) {
+                const BatteryReading value=readings[i]; j=i;
+                while(j && readings[j-1].raw>value.raw) {
+                    readings[j]=readings[j-1]; --j;
+                }
+                readings[j]=value;
+            }
+            trim=(unsigned)count*M1_BATTERY_TRIM_PERCENT/100u;
+            kept=(unsigned)count-2u*trim;
+            for(i=trim;i<(unsigned)count-trim;++i) {
+                raw_sum+=readings[i].raw; vref_sum+=readings[i].vref;
+            }
+            sample=m1_battery_convert_mean(&config,(double)raw_sum/kept,
+                (double)vref_sum/kept,*VREFINT_CAL_ADDR,now);
+        }
+    }
+    count=0; window_fault=0; window_at=now; next_at=now;
 }
 void M1_BatteryBoard_Init(void) {
     GPIO_InitTypeDef pin={0}; RCC_PeriphCLKInitTypeDef clock={0};
-    initialized=0; invalid("adc_init_failed");
+    initialized=0; count=0; invalid("adc_init_failed",HAL_GetTick());
     __HAL_RCC_GPIOA_CLK_ENABLE(); __HAL_RCC_ADC12_CLK_ENABLE();
     clock.PeriphClockSelection=RCC_PERIPHCLK_ADC12;
     clock.Adc12ClockSelection=RCC_ADC12CLKSOURCE_SYSCLK;
@@ -40,40 +66,49 @@ void M1_BatteryBoard_Init(void) {
     adc.Init.DMAContinuousRequests=DISABLE; adc.Init.Overrun=ADC_OVR_DATA_PRESERVED;
     adc.Init.OversamplingMode=DISABLE;
     if(HAL_ADC_Init(&adc)!=HAL_OK || HAL_ADCEx_Calibration_Start(&adc,ADC_SINGLE_ENDED)!=HAL_OK) return;
-    /* Enable VREFINT once and let it settle before the first conversion. */
     LL_ADC_SetCommonPathInternalCh(__LL_ADC_COMMON_INSTANCE(ADC1),LL_ADC_PATH_INTERNAL_VREFINT);
-    initialized=1; invalid("not_sampled");
+    initialized=1; window_fault=0; window_at=HAL_GetTick(); next_at=window_at+1;
+    sample.reason="not_sampled";
 }
 void M1_BatteryBoard_Poll(void) {
-    uint32_t now=HAL_GetTick();
+    const uint32_t now=HAL_GetTick();
     if(!initialized) return;
     if(pending) {
         if(__HAL_ADC_GET_FLAG(&adc,ADC_FLAG_EOC)) {
             const uint32_t raw=HAL_ADC_GetValue(&adc);
-            if(HAL_ADC_Stop(&adc)!=HAL_OK) { invalid("adc_error"); return; }
+            if(HAL_ADC_Stop(&adc)!=HAL_OK) { invalid("adc_error",now); return; }
             pending=0;
-            if(channel==0) { sum_raw+=raw; channel=1; }
-            else {
-                sum_vref+=raw; channel=0; ++pairs;
-                if(pairs==8) {
-                    sample=m1_battery_convert(&config,(uint16_t)((sum_raw+4)/8),
-                        (uint16_t)((sum_vref+4)/8),*VREFINT_CAL_ADDR,now);
-                    pairs=0; sum_raw=sum_vref=0;
+            /* Reject a rail hit BEFORE trimming it out of the window. */
+            if(!channel) {
+                if(raw>=4090) { invalid("adc_saturated",now); return; }
+                a0_raw=(uint16_t)raw; channel=1; next_at=now;
+            } else {
+                const uint32_t calibration=*VREFINT_CAL_ADDR;
+                if(!raw || raw>4095 || !calibration || calibration>4095 ||
+                    3000u*calibration<1800u*raw || 3000u*calibration>3600u*raw) {
+                    invalid("invalid_reference",now); return;
                 }
-                next_at=now+10;
+                readings[count++]=(BatteryReading){a0_raw,(uint16_t)raw};
+                channel=0; next_at=pair_at+M1_BATTERY_SAMPLE_INTERVAL_MS;
             }
-        } else if(now-started_at>=10) { (void)HAL_ADC_Stop(&adc); invalid("adc_timeout"); }
+        } else if(now-started_at>=10) {
+            (void)HAL_ADC_Stop(&adc); invalid("adc_timeout",now);
+        }
         return;
     }
-    if(now-next_at>=0x80000000u) return;
+    /* Close a window after its in-progress pair finishes (10 ms timeout).
+     * No busy polling or delay calls can block CAN/watchdog service. */
+    if(!channel && now-window_at>=M1_BATTERY_REPORT_MS) { finish_window(now); return; }
+    if(window_fault || count>=M1_BATTERY_MAX_SAMPLES || now-next_at>=0x80000000u) return;
     {
         ADC_ChannelConfTypeDef c={0};
         c.Channel=channel?ADC_CHANNEL_VREFINT:ADC_CHANNEL_1;
         c.Rank=ADC_REGULAR_RANK_1; c.SamplingTime=ADC_SAMPLETIME_640CYCLES_5;
         c.SingleDiff=ADC_SINGLE_ENDED; c.OffsetNumber=ADC_OFFSET_NONE;
         if(HAL_ADC_ConfigChannel(&adc,&c)!=HAL_OK || HAL_ADC_Start(&adc)!=HAL_OK) {
-            invalid("adc_error"); return;
+            (void)HAL_ADC_Stop(&adc); invalid("adc_error",now); return;
         }
+        if(!channel) pair_at=now;
         pending=1; started_at=now;
     }
 }

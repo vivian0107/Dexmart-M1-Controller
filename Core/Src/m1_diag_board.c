@@ -1,6 +1,7 @@
 #include "m1_diag_board.h"
 #include "m1_diagnostics.h"
 #include "m1_battery_board.h"
+#include "m1_battery_config.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -111,10 +112,11 @@ void M1_DiagBoard_Poll(void) {
     }
     m1_diag_tick(&diag,now);
     M1_BatteryBoard_Poll();
-    if(now-battery_at>=500) {
+    const uint32_t battery_now=HAL_GetTick();
+    if(battery_now-battery_at>=M1_BATTERY_REPORT_MS) {
         char line[220]; M1_BatterySample sample=M1_BatteryBoard_Sample();
-        m1_battery_format(&sample,"M1D1","none",++battery_sequence,now,line,sizeof(line));
-        console(NULL,line); battery_at=now;
+        m1_battery_format(&sample,"M1D1","none",++battery_sequence,battery_now,line,sizeof(line));
+        console(NULL,line); battery_at=battery_now;
     }
     if(now-bus_report_at>=1000) {
         char line[240];
