@@ -62,7 +62,7 @@ static void report(M1_Motion *m) {
 }
 static void cancel_pending(M1_Motion *m) {
     if(m->flush) m->flush(m->user);
-    m->pending=0; m->count=m->cursor=0;
+    m->pending=0; m->count=m->cursor=0; m->stop_refresh_remaining=0;
     /* SDO has no transaction ID. Quarantine aborted exchanges before reuse. */
     m->quiet_until=m->now+2*SDO_MS;
 }
@@ -109,10 +109,16 @@ static void sample_ops(M1_Motion *m) {
         add(m,s,0x1001,0,1,0,0,0,0); add(m,s,0x606c,0,4,0,0,0,0);
     }
 }
+static M1_MotionOp feedback_op(const M1_Motion *m, unsigned cursor) {
+    static const uint16_t indices[]={0x6041,0x6061,0x1001,0x606c};
+    static const uint8_t sizes[]={2,1,1,4};
+    const unsigned count=drive_count(m), c=cursor%(4*count), field=c/count;
+    return (M1_MotionOp){indices[field],(uint8_t)(c%count),0,sizes[field],0,0,0,0};
+}
 static void begin(M1_Motion *m, uint32_t sequence, const char *verb) {
     m->operation=1; m->operation_sequence=sequence;
     snprintf(m->verb,sizeof(m->verb),"%s",verb);
-    m->operation_at=m->now; m->count=m->cursor=0;
+    m->operation_at=m->now; m->count=m->cursor=0; m->stop_refresh_remaining=0;
     ack(m,"accepted","pending");
 }
 static void arm(M1_Motion *m, uint32_t seq) {
@@ -175,7 +181,13 @@ static void complete(M1_Motion *m) {
         ack(m,"complete","targets_written");
     } else {
         for(s=0;s<drive_count(m);++s)
-            if(!fresh(m,s) || m->nodes[s].velocity) { fail(m,"standstill_unconfirmed"); return; }
+            if(!fresh(m,s) || m->nodes[s].velocity) {
+                /* Separate SDO samples are not simultaneous. A wheel may
+                 * still be settling after an earlier zero read. Resample all
+                 * fields within the ORIGINAL stop deadline; never accept a
+                 * nonzero 606C or renew evidence without an actual reply. */
+                m->count=m->cursor=0; sample_ops(m); return;
+            }
         m->state=m->stopping_disable?M1_OFF:M1_READY; m->moving=0;
         if(m->state==M1_OFF) m->bench_run=0;
         m->command_at=m->now;
@@ -192,7 +204,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-13 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-14 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -203,7 +215,9 @@ void m1_motion_tick(M1_Motion *m, uint32_t now) {
     if(m->state==M1_READY && ((m->moving && now-m->command_at>=COMMAND_MS) || !all_ready(m))) {
         fail(m,m->moving && now-m->command_at>=COMMAND_MS?"command_timeout":"feedback_lost");
     }
-    if(m->operation && now-m->operation_at>=OPERATION_MS) { fail(m,"operation_timeout"); }
+    if(m->operation && now-m->operation_at>=OPERATION_MS) {
+        fail(m,m->state==M1_STOPPING?"standstill_unconfirmed":"operation_timeout");
+    }
     if(m->pending && now-m->sent_at>=SDO_MS) {
         if(m->operation || m->state==M1_READY) fail(m,"sdo_timeout");
         else { m->nodes[m->current.node].valid=0; cancel_pending(m); }
@@ -212,13 +226,14 @@ void m1_motion_tick(M1_Motion *m, uint32_t now) {
     if(!m->configured || !m->link_ok || m->pending || !due(now,m->quiet_until)) return;
     if(m->operation) {
         if(m->cursor==m->count) { complete(m); return; }
-        m->current=m->ops[m->cursor];
+        if(m->stop_refresh_remaining) {
+            m->current=feedback_op(m,4*drive_count(m)-m->stop_refresh_remaining);
+            m->pending_operation=0;
+        } else {
+            m->current=m->ops[m->cursor]; m->pending_operation=1;
+        }
     } else {
-        static const uint16_t indices[]={0x6041,0x6061,0x1001,0x606c};
-        static const uint8_t sizes[]={2,1,1,4};
-        const unsigned count=drive_count(m);
-        unsigned c=m->poll_cursor++%(4*count), field=c/count;
-        m->current=(M1_MotionOp){indices[field],(uint8_t)(c%count),0,sizes[field],0,0,0,0};
+        m->current=feedback_op(m,m->poll_cursor++); m->pending_operation=0;
     }
     if(!m->current.index) {
         char line[160];
@@ -235,7 +250,7 @@ void m1_motion_tick(M1_Motion *m, uint32_t now) {
         r=m1_sdo_write(m->config.nodes[m->current.node],m->current.index,m->current.sub,m->current.value,m->current.size,&f);
     else r=m1_sdo_read(m->config.nodes[m->current.node],m->current.index,m->current.sub,&f);
     if(r!=M1_OK || !m->send || !m->send(m->user,&f)) { fail(m,"can_send_failed"); return; }
-    m->pending=1; m->pending_operation=m->operation; m->sent_at=now;
+    m->pending=1; m->sent_at=now;
 }
 void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
     M1_SdoReply reply; M1_Result result; M1_MotionOp *o=&m->current;
@@ -293,11 +308,17 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
             !(o->check==CHECK_STANDSTILL_OR_DISABLED && o->index==0x6041 && (reply.value&0x006fu)==0x0040u)) {
             /* State/zero-speed transitions may take time; immutable admission
              * fingerprints and drive errors must fail immediately. */
-            if(o->index==0x6041 || o->index==0x606c || o->index==0x6061) return;
+            if(o->index==0x6041 || o->index==0x606c || o->index==0x6061) {
+                /* While one drive decelerates, refresh every drive's real
+                 * feedback instead of repeatedly reading only this object
+                 * until the other 400 ms leases expire. */
+                if(m->state==M1_STOPPING) m->stop_refresh_remaining=(uint8_t)(4*drive_count(m));
+                return;
+            }
             fail(m,o->index==0x60ff?"target_readback_mismatch":"configuration_mismatch"); return;
         }
         ++m->cursor;
-    }
+    } else if(m->operation && m->stop_refresh_remaining) --m->stop_refresh_remaining;
 }
 void m1_motion_transport(M1_Motion *m, int available) {
     if(!available && m->link_ok && m->configured) {
@@ -350,7 +371,7 @@ static void command(M1_Motion *m, const char *line) {
     }
     if(!strcmp(verb,"INFO") && !line[used]) {
         char info[180];
-        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-13 quad=1 streaming_feedback=1 vehicle_speed_33kph=1",session,seq);
+        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-14 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1",session,seq);
         output(m,info); ack_to(m,session,(uint32_t)seq,verb,"complete","capabilities"); return;
     }
     if((!strcmp(verb,"STOP") || !strcmp(verb,"DISARM") || !strcmp(verb,"ESTOP")) && !line[used]) {

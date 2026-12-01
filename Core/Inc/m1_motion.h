@@ -45,6 +45,7 @@ typedef struct {
     uint32_t request_sequence, operation_sequence;
     uint8_t configured, pending, pending_operation, operation, moving, stopping_disable, link_ok;
     uint8_t bench, inspecting, bench_run;
+    uint8_t stop_refresh_remaining;
     uint32_t bench_started_at;
     char session[25], verb[16], reason[40], line[256];
     uint16_t line_size;
