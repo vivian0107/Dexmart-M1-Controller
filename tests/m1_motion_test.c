@@ -23,6 +23,7 @@ typedef struct {
     int64_t position_fraction[4];
     uint8_t mode[4],error[4],drop[4];
     uint8_t nmt[4];
+    int drop_diagnostic;
     int mismatch,abort_target,abort_units,ignore_target,stuck,no_standstill_bit,stdio_mode;
     unsigned unit_mismatch_node;
     char log[65536]; size_t log_size;
@@ -72,6 +73,7 @@ static void reply(Rig *r,const M1_Frame *f) {
     }
     unsigned node=(unsigned)(f->id-0x601),size=4;
     uint16_t index=(uint16_t)(f->data[1]|((uint16_t)f->data[2]<<8));
+    if(r->drop_diagnostic && (index==0x3046 || index==0x6077)) return;
     uint32_t v=value(f->data+4); M1_Frame answer=*f;
     if(node>3 || r->drop[node]) return;
     answer.id=(uint16_t)(0x581+node);
@@ -118,6 +120,8 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x1001: v=r->error[node]; size=1; break;
             case 0x606c: v=(uint32_t)r->velocity[node]; break;
             case 0x6064: v=r->position[node]; break;
+            case 0x3046: v=f->data[3]==11?12u:0u; size=2; break;
+            case 0x6077: v=0xfffdu; size=2; break;
             default: assert(0);
         }
         answer.data[0]=(uint8_t)(0x43|((4-size)<<2)); put(answer.data+4,v);
@@ -155,6 +159,26 @@ static void configure_four(Rig *r) {
     assert(r->m.configured && r->m.config.motor_count==4);
 }
 static void tests(void) {
+    {
+        Rig diagnostic; unsigned s;
+        initialize(&diagnostic); configure_four(&diagnostic);
+        advance(&diagnostic,2200);
+        assert(diagnostic.m.state==M1_OFF && !diagnostic.enables && !diagnostic.writes);
+        for(s=0;s<4;++s) {
+            assert(diagnostic.m.nodes[s].diagnostic_valid==7);
+            assert(diagnostic.m.nodes[s].current_raw==12);
+            assert(diagnostic.m.nodes[s].torque_raw==-3);
+            assert(diagnostic.m.nodes[s].alarm_code==0);
+        }
+        assert(strstr(diagnostic.log,"current_valid=0 current_raw=12"));
+        assert(strstr(diagnostic.log,"torque_valid=1 torque_raw=-3"));
+        assert(strstr(diagnostic.log,"alarm_valid=0 alarm_code=0"));
+        diagnostic.drop_diagnostic=1;
+        advance(&diagnostic,3000);
+        assert(diagnostic.m.state==M1_OFF && !diagnostic.enables);
+        assert(strstr(diagnostic.log,"current_valid=0"));
+        for(s=0;s<4;++s) assert(diagnostic.m.nodes[s].valid==15);
+    }
     {
         Rig quad; unsigned s;
         initialize(&quad); configure_four(&quad);
@@ -423,7 +447,7 @@ static void tests(void) {
     r.m.state=M1_FAULT;
     input(&r,"M1M1 recover2 1 HELLO\n"); advance(&r,3100);
     assert(r.m.state==M1_FAULT && !r.enables);
-    assert(strstr(r.log,"session=recover2 seq=1 cmd=HELLO status=failed reason=operation_timeout"));
+    assert(strstr(r.log,"session=recover2 seq=1 cmd=HELLO status=failed reason=standstill_unconfirmed"));
     assert(!strstr(r.log,"session=recover2 seq=1 cmd=HELLO status=complete"));
     puts("M1 motion: differential commands, admission, ACKs, stop feedback, timeout and failures passed");
 }

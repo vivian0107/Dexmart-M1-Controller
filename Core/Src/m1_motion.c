@@ -15,6 +15,12 @@
 #define DIAGNOSTIC_SDO_MS 40u
 #define DIAGNOSTIC_FRESH_MS 2500u
 #define DIAGNOSTIC_RETRY_MS 5000u
+/* 2026-12-15: 3046:0B returned 4600 on all four disabled drives. Its
+ * current mapping/scale is not established by that response. Keep the raw
+ * evidence for diagnosis, but do not publish it as a measured 460 A. */
+#define CURRENT_MONITOR_VERIFIED 0
+/* A zero response alone also does not identify 3046:04 as an alarm code. */
+#define ALARM_MONITOR_VERIFIED 0
 static unsigned drive_count(const M1_Motion *m) { return m->bench?1u:(m->config.motor_count==4?4u:2u); }
 static int due(uint32_t now, uint32_t deadline) { return now-deadline<0x80000000u; }
 static const char *state_name(M1_MotionState s) {
@@ -78,6 +84,8 @@ static void report_diagnostic(M1_Motion *m) {
         age[i]=m->now-n->diagnostic_at[i];
         valid[i]=m->link_ok && (n->diagnostic_valid&(1u<<i)) && age[i]<=DIAGNOSTIC_FRESH_MS;
     }
+    if(!CURRENT_MONITOR_VERIFIED) valid[0]=0;
+    if(!ALARM_MONITOR_VERIFIED) valid[2]=0;
     snprintf(line,sizeof(line),"M1M1 DRIVE session=%s seq=%lu node=%u current_valid=%u current_raw=%u current_age_ms=%lu torque_valid=%u torque_raw=%d torque_age_ms=%lu alarm_valid=%u alarm_code=%u alarm_age_ms=%lu",
         m->session,(unsigned long)++m->diagnostic_sequence,m->config.nodes[slot],
         valid[0],n->current_raw,(unsigned long)age[0],valid[1],(int)n->torque_raw,(unsigned long)age[1],
@@ -92,7 +100,8 @@ static int next_diagnostic(M1_Motion *m, M1_MotionOp *op) {
         const unsigned cursor=m->diagnostic_cursor++%(3*count),field=cursor/count,slot=cursor%count;
         const M1_MotionNode *n=&m->nodes[slot];
         if(n->diagnostic_retry[field] && !due(m->now,n->diagnostic_retry[field])) continue;
-        *op=(M1_MotionOp){indices[field],(uint8_t)slot,subs[field],2,0,0,0,CHECK_DIAGNOSTIC};
+        *op=(M1_MotionOp){.index=indices[field],.node=(uint8_t)slot,
+            .sub=subs[field],.size=2,.check=CHECK_DIAGNOSTIC};
         return 1;
     }
     return 0;
@@ -252,7 +261,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-16 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-17 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -447,7 +456,7 @@ static void command(M1_Motion *m, const char *line) {
     }
     if(!strcmp(verb,"INFO") && !line[used]) {
         char info[180];
-        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-16 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1",session,seq);
+        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-17 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1",session,seq);
         output(m,info); ack_to(m,session,(uint32_t)seq,verb,"complete","capabilities"); return;
     }
     if((!strcmp(verb,"STOP") || !strcmp(verb,"DISARM") || !strcmp(verb,"ESTOP")) && !line[used]) {

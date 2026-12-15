@@ -1,5 +1,9 @@
 # m1-motion-16: independent four-M1 drive diagnostics
 
+Correction (2026-12-15): motion-16 contains a diagnostic operation initializer
+bug. The current/alarm monitor interpretations below are not verified on the
+vehicle. Use the corrections and observed results in [motion-17](m1-motion-17.md).
+
 This version adds read-only display diagnostics for every configured M1. Existing STATE, INFO and battery record schemas remain compatible. The new DRIVE record carries a separate sequence, CAN node and independent validity/age for each measurement.
 
 | Display | CANopen source | Wire type | Conversion |

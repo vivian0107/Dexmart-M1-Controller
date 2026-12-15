@@ -47,6 +47,10 @@ static void finish_window(uint32_t now) {
 void M1_BatteryBoard_Init(void) {
     GPIO_InitTypeDef pin={0}; RCC_PeriphCLKInitTypeDef clock={0};
     initialized=0; count=0; invalid("adc_init_failed",HAL_GetTick());
+    if(!M1_BATTERY_INPUT_CONNECTED) {
+        invalid("input_disconnected",HAL_GetTick());
+        return;
+    }
     __HAL_RCC_GPIOA_CLK_ENABLE(); __HAL_RCC_ADC12_CLK_ENABLE();
     clock.PeriphClockSelection=RCC_PERIPHCLK_ADC12;
     clock.Adc12ClockSelection=RCC_ADC12CLKSOURCE_SYSCLK;

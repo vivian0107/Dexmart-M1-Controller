@@ -10,6 +10,7 @@
 #define R1_OHM 100000.0
 #define R2_OHM 5000.0
 #define M1_BATTERY_DIVIDER_VERIFIED 1 /* Operator confirmed the 100k/5k divider. */
+#define M1_BATTERY_INPUT_CONNECTED 0 /* Operator: A0 is not connected (2026-12-15). */
 #define M1_BATTERY_FULL_MV 54000u
 
 /* 2nd-ugv's distributed sampling and trimmed mean. */
