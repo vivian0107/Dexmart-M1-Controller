@@ -25,6 +25,10 @@ typedef struct {
     uint8_t mode, error, valid;
     int32_t velocity;
     uint32_t at[4]; /* status, mode, error, velocity; independent leases */
+    uint16_t current_raw, alarm_code;
+    int16_t torque_raw;
+    uint8_t diagnostic_valid;
+    uint32_t diagnostic_at[3], diagnostic_retry[3];
 } M1_MotionNode;
 typedef struct {
     uint16_t index;
@@ -40,9 +44,9 @@ typedef struct {
     M1_MotionNode nodes[4];
     M1_MotionState state;
     M1_MotionOp ops[128], current;
-    unsigned count, cursor, poll_cursor;
+    unsigned count, cursor, poll_cursor, diagnostic_cursor, diagnostic_core_cursor, diagnostic_report_slot;
     uint32_t now, sent_at, quiet_until, operation_at, command_at, report_at, sequence;
-    uint32_t request_sequence, operation_sequence;
+    uint32_t request_sequence, operation_sequence, diagnostic_sequence, diagnostic_report_at;
     uint8_t configured, pending, pending_operation, operation, moving, stopping_disable, link_ok;
     uint8_t bench, inspecting, bench_run;
     uint8_t stop_refresh_remaining;
