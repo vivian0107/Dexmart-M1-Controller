@@ -1,5 +1,8 @@
 # m1-motion-17: correct diagnostic reply routing
 
+Superseded by [motion-18](m1-motion-18.md), which uses the subsequently supplied
+manual and successful read-only object checks to enable documented diagnostics.
+
 The motion-16 diagnostic operation initializer placed CHECK_DIAGNOSTIC in the
 mask member instead of the check member. Normal SDO replies were therefore not
 stored as diagnostic samples. Use designated members to route replies through

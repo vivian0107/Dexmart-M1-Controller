@@ -15,12 +15,6 @@
 #define DIAGNOSTIC_SDO_MS 40u
 #define DIAGNOSTIC_FRESH_MS 2500u
 #define DIAGNOSTIC_RETRY_MS 5000u
-/* 2026-12-15: 3046:0B returned 4600 on all four disabled drives. Its
- * current mapping/scale is not established by that response. Keep the raw
- * evidence for diagnosis, but do not publish it as a measured 460 A. */
-#define CURRENT_MONITOR_VERIFIED 0
-/* A zero response alone also does not identify 3046:04 as an alarm code. */
-#define ALARM_MONITOR_VERIFIED 0
 static unsigned drive_count(const M1_Motion *m) { return m->bench?1u:(m->config.motor_count==4?4u:2u); }
 static int due(uint32_t now, uint32_t deadline) { return now-deadline<0x80000000u; }
 static const char *state_name(M1_MotionState s) {
@@ -72,36 +66,48 @@ static void report(M1_Motion *m) {
 }
 /* Diagnostics have separate leases and never renew motion feedback. */
 static unsigned diagnostic_field(const M1_MotionOp *o) {
-    if(o->index==0x3046 && o->sub==0x0b) return 0;
+    if(o->index==0x6078 && !o->sub) return 0;
     if(o->index==0x6077 && !o->sub) return 1;
-    return 2; /* 3046:04, current M1 alarm (not alarm history). */
+    if(o->index==0x6075 && !o->sub) return 3;
+    return 2; /* 3046:02, M1 alarm (manual pages 44 and 63). */
 }
 static void report_diagnostic(M1_Motion *m) {
     const unsigned slot=m->diagnostic_report_slot++%drive_count(m);
     const M1_MotionNode *n=&m->nodes[slot];
-    unsigned i,valid[3]; uint32_t age[3]; char line[360];
-    for(i=0;i<3;++i) {
+    unsigned i,valid[4]; uint32_t age[4],current_raw=0; char line[360];
+    for(i=0;i<4;++i) {
         age[i]=m->now-n->diagnostic_at[i];
         valid[i]=m->link_ok && (n->diagnostic_valid&(1u<<i)) && age[i]<=DIAGNOSTIC_FRESH_MS;
     }
-    if(!CURRENT_MONITOR_VERIFIED) valid[0]=0;
-    if(!ALARM_MONITOR_VERIFIED) valid[2]=0;
+    /* Keep the existing unsigned 0.1 A wire contract: current is magnitude.
+     * 6078 is signed per mille of 6075 (mA), per manual page 144. Both
+     * independent measurements must be fresh; never assume rated current. */
+    valid[0]=valid[0] && valid[3] && n->rated_current_ma>0;
+    if(valid[0]) {
+        const uint32_t magnitude=n->current_permille<0?
+            (uint32_t)(-(int32_t)n->current_permille):(uint32_t)n->current_permille;
+        const uint64_t deciamp=((uint64_t)magnitude*n->rated_current_ma+50000u)/100000u;
+        if(deciamp>UINT16_MAX) valid[0]=0;
+        else current_raw=(uint32_t)deciamp;
+    }
+    if(age[3]>age[0]) age[0]=age[3];
     snprintf(line,sizeof(line),"M1M1 DRIVE session=%s seq=%lu node=%u current_valid=%u current_raw=%u current_age_ms=%lu torque_valid=%u torque_raw=%d torque_age_ms=%lu alarm_valid=%u alarm_code=%u alarm_age_ms=%lu",
         m->session,(unsigned long)++m->diagnostic_sequence,m->config.nodes[slot],
-        valid[0],n->current_raw,(unsigned long)age[0],valid[1],(int)n->torque_raw,(unsigned long)age[1],
+        valid[0],(unsigned)current_raw,(unsigned long)age[0],valid[1],(int)n->torque_raw,(unsigned long)age[1],
         valid[2],n->alarm_code,(unsigned long)age[2]);
     output(m,line);
 }
 static int next_diagnostic(M1_Motion *m, M1_MotionOp *op) {
-    static const uint16_t indices[]={0x3046,0x6077,0x3046};
-    static const uint8_t subs[]={0x0b,0,4};
+    static const uint16_t indices[]={0x6075,0x6078,0x6077,0x3046};
+    static const uint8_t subs[]={0,0,0,2};
     const unsigned count=drive_count(m); unsigned attempt;
-    for(attempt=0;attempt<3*count;++attempt) {
-        const unsigned cursor=m->diagnostic_cursor++%(3*count),field=cursor/count,slot=cursor%count;
+    for(attempt=0;attempt<4*count;++attempt) {
+        const unsigned cursor=m->diagnostic_cursor++%(4*count),query=cursor/count,slot=cursor%count;
+        const unsigned field=query==0?3:query-1;
         const M1_MotionNode *n=&m->nodes[slot];
         if(n->diagnostic_retry[field] && !due(m->now,n->diagnostic_retry[field])) continue;
-        *op=(M1_MotionOp){.index=indices[field],.node=(uint8_t)slot,
-            .sub=subs[field],.size=2,.check=CHECK_DIAGNOSTIC};
+        *op=(M1_MotionOp){.index=indices[query],.node=(uint8_t)slot,
+            .sub=subs[query],.size=(uint8_t)(query==0?4:2),.check=CHECK_DIAGNOSTIC};
         return 1;
     }
     return 0;
@@ -261,7 +267,7 @@ static void complete(M1_Motion *m) {
 void m1_motion_init(M1_Motion *m, M1_MotionSend send, M1_MotionEmit emit,
                      M1_MotionFlush flush, void *user) {
     memset(m,0,sizeof(*m)); m->send=send; m->emit=emit; m->flush=flush; m->user=user;
-    output(m,"M1M1 BOOT firmware=m1-motion-17 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1");
+    output(m,"M1M1 BOOT firmware=m1-motion-18 passive=1 bench=1 units=1 limits=1 nmt=1 read=1 bench_limit=1 bench_max_rpm=4000 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1");
 }
 void m1_motion_tick(M1_Motion *m, uint32_t now) {
     M1_Frame f; M1_Result r;
@@ -345,10 +351,11 @@ void m1_motion_receive(M1_Motion *m, const M1_Frame *f, uint32_t now) {
     if(o->check==CHECK_DIAGNOSTIC) {
         const unsigned field=diagnostic_field(o);
         n=&m->nodes[o->node];
-        if(result!=M1_OK || reply.size!=2) { diagnostic_failed(m); return; }
-        if(field==0) n->current_raw=(uint16_t)reply.value;
+        if(result!=M1_OK || reply.size!=o->size || (field==3 && !reply.value)) { diagnostic_failed(m); return; }
+        if(field==0) n->current_permille=reply.value<=0x7fffu?(int16_t)reply.value:(int16_t)(-1-(int32_t)(0xffffu-reply.value));
         else if(field==1) n->torque_raw=reply.value<=0x7fffu?(int16_t)reply.value:(int16_t)(-1-(int32_t)(0xffffu-reply.value));
-        else n->alarm_code=(uint16_t)reply.value;
+        else if(field==2) n->alarm_code=(uint16_t)reply.value;
+        else n->rated_current_ma=reply.value;
         n->diagnostic_at[field]=now; n->diagnostic_valid|=(uint8_t)(1u<<field);
         n->diagnostic_retry[field]=now+500;
         m->pending=0; m->quiet_until=now+2;
@@ -456,7 +463,7 @@ static void command(M1_Motion *m, const char *line) {
     }
     if(!strcmp(verb,"INFO") && !line[used]) {
         char info[180];
-        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-17 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1",session,seq);
+        snprintf(info,sizeof(info),"M1M1 INFO session=%s seq=%lu firmware=m1-motion-18 quad=1 streaming_feedback=1 vehicle_speed_33kph=1 stop_feedback_refresh=1",session,seq);
         output(m,info); ack_to(m,session,(uint32_t)seq,verb,"complete","capabilities"); return;
     }
     if((!strcmp(verb,"STOP") || !strcmp(verb,"DISARM") || !strcmp(verb,"ESTOP")) && !line[used]) {

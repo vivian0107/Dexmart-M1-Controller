@@ -2,7 +2,8 @@
 
 Correction (2026-12-15): motion-16 contains a diagnostic operation initializer
 bug. The current/alarm monitor interpretations below are not verified on the
-vehicle. Use the corrections and observed results in [motion-17](m1-motion-17.md).
+vehicle. Use [motion-18](m1-motion-18.md) for the verified object mappings and
+the diagnostic reply-routing fix introduced in motion-17.
 
 This version adds read-only display diagnostics for every configured M1. Existing STATE, INFO and battery record schemas remain compatible. The new DRIVE record carries a separate sequence, CAN node and independent validity/age for each measurement.
 

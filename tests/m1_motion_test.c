@@ -24,6 +24,9 @@ typedef struct {
     uint8_t mode[4],error[4],drop[4];
     uint8_t nmt[4];
     int drop_diagnostic;
+    int drop_rated;
+    uint32_t rated_current_ma;
+    int16_t current_permille;
     int mismatch,abort_target,abort_units,ignore_target,stuck,no_standstill_bit,stdio_mode;
     unsigned unit_mismatch_node;
     char log[65536]; size_t log_size;
@@ -62,6 +65,7 @@ static void emit(void *user,const char *s) {
 static void flush(void *user) { Rig *r=user; r->tail=r->head; ++r->flushes; }
 static void initialize(Rig *r) {
     unsigned i; memset(r,0,sizeof(*r)); for(i=0;i<4;++i) r->sw[i]=0x1240;
+    r->rated_current_ma=23000; r->current_permille=-125;
     m1_motion_init(&r->m,send_frame,emit,flush,r); m1_motion_transport(&r->m,1);
 }
 static void reply(Rig *r,const M1_Frame *f) {
@@ -73,7 +77,8 @@ static void reply(Rig *r,const M1_Frame *f) {
     }
     unsigned node=(unsigned)(f->id-0x601),size=4;
     uint16_t index=(uint16_t)(f->data[1]|((uint16_t)f->data[2]<<8));
-    if(r->drop_diagnostic && (index==0x3046 || index==0x6077)) return;
+    if((r->drop_diagnostic && (index==0x3046 || index==0x6077 || index==0x6078 || index==0x6075)) ||
+       (r->drop_rated && index==0x6075)) return;
     uint32_t v=value(f->data+4); M1_Frame answer=*f;
     if(node>3 || r->drop[node]) return;
     answer.id=(uint16_t)(0x581+node);
@@ -120,7 +125,9 @@ static void reply(Rig *r,const M1_Frame *f) {
             case 0x1001: v=r->error[node]; size=1; break;
             case 0x606c: v=(uint32_t)r->velocity[node]; break;
             case 0x6064: v=r->position[node]; break;
-            case 0x3046: v=f->data[3]==11?12u:0u; size=2; break;
+            case 0x3046: assert(f->data[3]==2); v=0; size=2; break;
+            case 0x6075: v=r->rated_current_ma; break;
+            case 0x6078: v=(uint16_t)r->current_permille; size=2; break;
             case 0x6077: v=0xfffdu; size=2; break;
             default: assert(0);
         }
@@ -165,19 +172,45 @@ static void tests(void) {
         advance(&diagnostic,2200);
         assert(diagnostic.m.state==M1_OFF && !diagnostic.enables && !diagnostic.writes);
         for(s=0;s<4;++s) {
-            assert(diagnostic.m.nodes[s].diagnostic_valid==7);
-            assert(diagnostic.m.nodes[s].current_raw==12);
+            assert(diagnostic.m.nodes[s].diagnostic_valid==15);
+            assert(diagnostic.m.nodes[s].current_permille==-125);
+            assert(diagnostic.m.nodes[s].rated_current_ma==23000);
             assert(diagnostic.m.nodes[s].torque_raw==-3);
             assert(diagnostic.m.nodes[s].alarm_code==0);
         }
-        assert(strstr(diagnostic.log,"current_valid=0 current_raw=12"));
+        assert(strstr(diagnostic.log,"current_valid=1 current_raw=29")); /* |-125| * 23 A / 1000 -> 2.9 A */
         assert(strstr(diagnostic.log,"torque_valid=1 torque_raw=-3"));
-        assert(strstr(diagnostic.log,"alarm_valid=0 alarm_code=0"));
+        assert(strstr(diagnostic.log,"alarm_valid=1 alarm_code=0"));
         diagnostic.drop_diagnostic=1;
         advance(&diagnostic,3000);
         assert(diagnostic.m.state==M1_OFF && !diagnostic.enables);
         assert(strstr(diagnostic.log,"current_valid=0"));
         for(s=0;s<4;++s) assert(diagnostic.m.nodes[s].valid==15);
+    }
+    {
+        Rig diagnostic; unsigned s;
+        initialize(&diagnostic); configure_four(&diagnostic);
+        diagnostic.current_permille=0; advance(&diagnostic,2200);
+        assert(strstr(diagnostic.log,"current_valid=1 current_raw=0"));
+        diagnostic.drop_rated=1; diagnostic.log_size=0; diagnostic.log[0]=0;
+        advance(&diagnostic,3000);
+        for(s=0;s<4;++s) {
+            assert(diagnostic.now-diagnostic.m.nodes[s].diagnostic_at[0]<2500);
+            assert(diagnostic.now-diagnostic.m.nodes[s].diagnostic_at[3]>2500);
+            assert(diagnostic.m.nodes[s].valid==15);
+        }
+        assert(strstr(diagnostic.log,"current_valid=0"));
+        assert(strstr(diagnostic.log,"torque_valid=1") && strstr(diagnostic.log,"alarm_valid=1"));
+        assert(diagnostic.m.state==M1_OFF && !diagnostic.enables);
+        initialize(&diagnostic); configure_four(&diagnostic);
+        diagnostic.rated_current_ma=0; advance(&diagnostic,2200);
+        assert(!strstr(diagnostic.log,"current_valid=1"));
+        assert(strstr(diagnostic.log,"torque_valid=1") && strstr(diagnostic.log,"alarm_valid=1"));
+        initialize(&diagnostic); configure_four(&diagnostic);
+        diagnostic.rated_current_ma=UINT32_MAX; diagnostic.current_permille=INT16_MIN;
+        advance(&diagnostic,2200);
+        assert(!strstr(diagnostic.log,"current_valid=1")); /* Never wrap an unrepresentable 0.1 A value. */
+        assert(diagnostic.m.state==M1_OFF && !diagnostic.enables);
     }
     {
         Rig quad; unsigned s;

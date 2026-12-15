@@ -25,10 +25,11 @@ typedef struct {
     uint8_t mode, error, valid;
     int32_t velocity;
     uint32_t at[4]; /* status, mode, error, velocity; independent leases */
-    uint16_t current_raw, alarm_code;
-    int16_t torque_raw;
+    uint16_t alarm_code;
+    int16_t current_permille, torque_raw;
+    uint32_t rated_current_ma;
     uint8_t diagnostic_valid;
-    uint32_t diagnostic_at[3], diagnostic_retry[3];
+    uint32_t diagnostic_at[4], diagnostic_retry[4]; /* current, torque, alarm, rated current */
 } M1_MotionNode;
 typedef struct {
     uint16_t index;
