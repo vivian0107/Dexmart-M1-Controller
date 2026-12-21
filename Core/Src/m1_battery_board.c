@@ -3,8 +3,8 @@
 #include "m1_battery_config.h"
 
 /* A0 = CN8 pin 1 = PA0 / ADC1_IN1. ADC1 is owned by this module.
- * Port 2nd-ugv's distributed samples and trimmed mean, retaining M1's
- * nonblocking A0/VREFINT conversions and measured reference voltage. */
+ * Match 2nd-ugv's synchronous /4 ADC clock, independent mode and 247.5-cycle
+ * sampling. Retain M1's nonblocking A0/VREFINT pairs and idle workaround. */
 typedef struct { uint16_t raw, vref; } BatteryReading;
 static ADC_HandleTypeDef adc;
 static M1_BatterySample sample;
@@ -46,21 +46,23 @@ static void finish_window(uint32_t now) {
 }
 void M1_BatteryBoard_Init(void) {
     GPIO_InitTypeDef pin={0}; RCC_PeriphCLKInitTypeDef clock={0};
+    ADC_MultiModeTypeDef multimode={0};
     initialized=0; count=0; invalid("adc_init_failed",HAL_GetTick());
     if(!M1_BATTERY_INPUT_CONNECTED) {
         invalid("input_disconnected",HAL_GetTick());
         return;
     }
-    __HAL_RCC_GPIOA_CLK_ENABLE(); __HAL_RCC_ADC12_CLK_ENABLE();
     clock.PeriphClockSelection=RCC_PERIPHCLK_ADC12;
     clock.Adc12ClockSelection=RCC_ADC12CLKSOURCE_SYSCLK;
     if(HAL_RCCEx_PeriphCLKConfig(&clock)!=HAL_OK) return;
+    __HAL_RCC_GPIOA_CLK_ENABLE(); __HAL_RCC_ADC12_CLK_ENABLE();
     pin.Pin=GPIO_PIN_0; pin.Mode=GPIO_MODE_ANALOG; pin.Pull=GPIO_NOPULL;
     HAL_GPIO_Init(GPIOA,&pin);
     adc.Instance=ADC1;
-    adc.Init.ClockPrescaler=ADC_CLOCK_ASYNC_DIV16;
+    adc.Init.ClockPrescaler=ADC_CLOCK_SYNC_PCLK_DIV4;
     adc.Init.Resolution=ADC_RESOLUTION_12B;
     adc.Init.DataAlign=ADC_DATAALIGN_RIGHT;
+    adc.Init.GainCompensation=0;
     adc.Init.ScanConvMode=ADC_SCAN_DISABLE;
     adc.Init.EOCSelection=ADC_EOC_SINGLE_CONV;
     /* ES0430 2.7.9: idle gaps >1 ms can corrupt the first conversion.
@@ -73,7 +75,10 @@ void M1_BatteryBoard_Init(void) {
     /* Intermediate continuous results are intentionally overwritten. */
     adc.Init.DMAContinuousRequests=DISABLE; adc.Init.Overrun=ADC_OVR_DATA_OVERWRITTEN;
     adc.Init.OversamplingMode=DISABLE;
-    if(HAL_ADC_Init(&adc)!=HAL_OK || HAL_ADCEx_Calibration_Start(&adc,ADC_SINGLE_ENDED)!=HAL_OK) return;
+    if(HAL_ADC_Init(&adc)!=HAL_OK) return;
+    multimode.Mode=ADC_MODE_INDEPENDENT;
+    if(HAL_ADCEx_MultiModeConfigChannel(&adc,&multimode)!=HAL_OK ||
+        HAL_ADCEx_Calibration_Start(&adc,ADC_SINGLE_ENDED)!=HAL_OK) return;
     LL_ADC_SetCommonPathInternalCh(__LL_ADC_COMMON_INSTANCE(ADC1),LL_ADC_PATH_INTERNAL_VREFINT);
     initialized=1; window_fault=0; window_at=HAL_GetTick(); next_at=window_at+1;
     sample.reason="not_sampled";
@@ -122,7 +127,7 @@ void M1_BatteryBoard_Poll(void) {
     {
         ADC_ChannelConfTypeDef c={0};
         c.Channel=channel?ADC_CHANNEL_VREFINT:ADC_CHANNEL_1;
-        c.Rank=ADC_REGULAR_RANK_1; c.SamplingTime=ADC_SAMPLETIME_640CYCLES_5;
+        c.Rank=ADC_REGULAR_RANK_1; c.SamplingTime=ADC_SAMPLETIME_247CYCLES_5;
         c.SingleDiff=ADC_SINGLE_ENDED; c.OffsetNumber=ADC_OFFSET_NONE;
         if(HAL_ADC_ConfigChannel(&adc,&c)!=HAL_OK || HAL_ADC_Start(&adc)!=HAL_OK) {
             (void)HAL_ADC_Stop(&adc); invalid("adc_error",now); return;

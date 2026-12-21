@@ -1,6 +1,12 @@
 # M1 電池電壓：NUCLEO-G474RE A0 分壓量測
 
-ADC acquisition correction (motion-21): apply ST ES0430 section 2.7.9 using
+Current acquisition update (motion-22): match the working `2nd-ugv` ADC clock
+(synchronous /4), independent mode and 247.5-cycle sampling. Retain the M1
+continuous/discard-first workaround and measured VREFINT conversion. See
+`docs/m1-motion-22.md`. Debug compilation passed with 0 errors / 0 warnings;
+physical readback is still required to accept the battery input.
+
+Previous acquisition correction (motion-21): apply ST ES0430 section 2.7.9 using
 hardware-continuous conversions, discarding the first observed result on each
 channel and retaining a later conversion. CAN/UART polling remains nonblocking.
 The existing rejection rules apply to retained samples; an invalid saturation
