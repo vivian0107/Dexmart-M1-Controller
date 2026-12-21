@@ -10,7 +10,7 @@ static ADC_HandleTypeDef adc;
 static M1_BatterySample sample;
 static BatteryReading readings[M1_BATTERY_MAX_SAMPLES];
 static uint32_t started_at,next_at,pair_at,window_at;
-static uint16_t count,a0_raw;
+static uint16_t count,vref_raw;
 static uint8_t initialized,pending,channel,window_fault,discard_first;
 static const M1_BatteryConfig config={R1_OHM,R2_OHM,M1_BATTERY_FULL_MV,M1_BATTERY_DIVIDER_VERIFIED};
 
@@ -96,23 +96,20 @@ void M1_BatteryBoard_Poll(void) {
             }
             if(HAL_ADC_Stop(&adc)!=HAL_OK) { invalid("adc_error",now); return; }
             pending=0;
-            /* Reject a retained rail hit BEFORE trimming the sample window. */
+            /* Read VREFINT first so an A0 rail hit still reports the measured
+             * reference. Validate the complete pair BEFORE window trimming. */
             if(!channel) {
-                if(raw>=4090) {
-                    /* Preserve the triggering A0 count; VREF was not sampled. */
-                    sample=m1_battery_convert(&config,(uint16_t)raw,0,*VREFINT_CAL_ADDR,now);
-                    invalid("adc_saturated",now); return;
-                }
-                a0_raw=(uint16_t)raw; channel=1; next_at=now;
+                vref_raw=(uint16_t)raw; channel=1; next_at=now;
             } else {
                 const uint32_t calibration=*VREFINT_CAL_ADDR;
-                if(!raw || raw>4095 || !calibration || calibration>4095 ||
-                    3000u*calibration<1800u*raw || 3000u*calibration>3600u*raw) {
-                    sample=m1_battery_convert(&config,a0_raw,(uint16_t)raw,
-                        *VREFINT_CAL_ADDR,now);
-                    invalid("invalid_reference",now); return;
+                if(!vref_raw || vref_raw>4095 || !calibration || calibration>4095 ||
+                    3000u*calibration<1800u*vref_raw ||
+                    3000u*calibration>3600u*vref_raw || raw>=4090) {
+                    sample=m1_battery_convert(&config,(uint16_t)raw,vref_raw,
+                        (uint16_t)calibration,now);
+                    invalid(sample.reason,now); return;
                 }
-                readings[count++]=(BatteryReading){a0_raw,(uint16_t)raw};
+                readings[count++]=(BatteryReading){(uint16_t)raw,vref_raw};
                 channel=0; next_at=pair_at+M1_BATTERY_SAMPLE_INTERVAL_MS;
             }
         } else if(now-started_at>=10) {
@@ -126,7 +123,7 @@ void M1_BatteryBoard_Poll(void) {
     if(window_fault || count>=M1_BATTERY_MAX_SAMPLES || now-next_at>=0x80000000u) return;
     {
         ADC_ChannelConfTypeDef c={0};
-        c.Channel=channel?ADC_CHANNEL_VREFINT:ADC_CHANNEL_1;
+        c.Channel=channel?ADC_CHANNEL_1:ADC_CHANNEL_VREFINT;
         c.Rank=ADC_REGULAR_RANK_1; c.SamplingTime=ADC_SAMPLETIME_247CYCLES_5;
         c.SingleDiff=ADC_SINGLE_ENDED; c.OffsetNumber=ADC_OFFSET_NONE;
         if(HAL_ADC_ConfigChannel(&adc,&c)!=HAL_OK || HAL_ADC_Start(&adc)!=HAL_OK) {

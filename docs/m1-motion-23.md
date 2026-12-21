@@ -1,0 +1,26 @@
+# m1-motion-23: retain measured reference on saturated battery input
+
+Motion-22 stopped an acquisition pair as soon as A0 saturated. Its BATTERY
+record consequently had no VREFINT measurement (`vref_mv=0`). After the operator
+corrected common-ground wiring, the meter reported A0=2.572 V relative to the
+same NUCLEO GND and battery terminal voltage=52.4 V, while ADC still reported
+4093..4095. A contemporaneous reference reading is needed to isolate this
+mismatch; the earlier 3.297 V reference was measured with A0 grounded.
+
+Each pair now samples VREFINT before A0. Both raw values reach the existing
+converter before a failed pair is rejected, preserving the measured reference
+in an A0 saturation report. Reference failures and rail hits still invalidate
+the whole window before trimming. No invalid value is averaged into a valid
+report. Timing, nonblocking acquisition, discard-first workaround, divider,
+limits, wire schema and host readiness policy are unchanged.
+
+This is an observability correction, not proof that physical saturation has
+been resolved. At the nominal 21:1 divider, 2.572 V implies 54.012 V, which also
+differs from the operator's 52.4 V terminal reading. Divider accuracy remains
+unaccepted pending actual resistor measurements or calibration.
+
+Validation: STM32CubeIDE 2.2.0 Debug compilation passed with 0 errors and 0
+warnings (text 76004, data 508, BSS 9464 bytes). The diff was reviewed. Automated
+tests and motor operation were not run. Deployment must verify the firmware
+version and capture passive
+BATTERY records before accepting the input.

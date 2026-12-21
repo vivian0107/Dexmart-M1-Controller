@@ -1,6 +1,10 @@
 # M1 電池電壓：NUCLEO-G474RE A0 分壓量測
 
-Current acquisition update (motion-22): match the working `2nd-ugv` ADC clock
+Current acquisition update (motion-23): read VREFINT before A0 so saturation
+records retain a contemporaneous measured reference. Keep the same failure,
+trimming and freshness checks. See `docs/m1-motion-23.md`.
+
+Previous acquisition update (motion-22): match the working `2nd-ugv` ADC clock
 (synchronous /4), independent mode and 247.5-cycle sampling. Retain the M1
 continuous/discard-first workaround and measured VREFINT conversion. See
 `docs/m1-motion-22.md`. Debug compilation passed with 0 errors / 0 warnings;
