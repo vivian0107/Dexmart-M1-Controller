@@ -29,3 +29,29 @@ physical confirmation of the workaround remains necessary.
 Validation: compile Debug and inspect the source diff. Automated tests and motor
 operation are not run. Flashing/readback status is recorded separately in the
 release manifest; this note does not assert a physical result.
+
+## AGX deployment and passive readback (2026-12-21)
+
+The selected ST-LINK 0038001A3235511837333439 was programmed through OpenOCD
+and verification succeeded. Fresh pre-flash feedback confirmed nodes 1/2/3/4
+healthy, disabled and stationary, with no runtime/other serial owner. The helper
+held the serial port exclusively during programming. Boot and read-only INFO
+then identified motion-21. No ARM or MOVE command was sent.
+
+Repeated post-flash battery records still reported valid=0 reason=adc_saturated
+adc=4095 vref_mv=0 voltage_mv=NA. Therefore the erratum workaround has NOT been
+shown to resolve the physical saturation. The raw value is now observable;
+zero reference means acquisition ended before a reference sample, not a measured
+0 V reference. The operator's meter readings remain A0=2.58 V and VREFP=3.286 V.
+
+A non-halting SWD inspection showed PA0 in analog mode/no pull, ADC1 rank 1 set
+to channel 1, 12-bit right alignment, continuous/overwrite enabled, single-ended
+input and calibration factor 65. CPU state was running before and after the
+register reads. An isolated A0-to-board-GND check is pending to distinguish the
+external signal path from the ADC path. Voltage accuracy and motor operation
+have not been accepted by this readback.
+
+AGX evidence is retained in ~/m1_motion21_flash_20261221.log. The latest camera
+investigation is separate: USB SuperSpeed address setup repeatedly failed with
+-71, and the video interface was missing. No USB host driver rebind or power
+setting was changed.
