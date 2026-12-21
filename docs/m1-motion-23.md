@@ -24,3 +24,22 @@ warnings (text 76004, data 508, BSS 9464 bytes). The diff was reviewed. Automate
 tests and motor operation were not run. Deployment must verify the firmware
 version and capture passive
 BATTERY records before accepting the input.
+
+## Deployment status (2026-12-21)
+
+The HEX was transferred to AGX and its source commit is `03077b4`. Programming
+has NOT occurred. Before an update could proceed, the serial port stopped
+returning both streaming records and HELLO/INFO responses. The stable ST-LINK
+serial device remains enumerated and has no other owner.
+
+Two read-only SWD attach attempts reported target voltage `1.532934 V` and
+`unable to connect to the target`, including a retry at 100 kHz. The earlier
+working sessions reported approximately 3.29 V. This is a debugger-reported
+target voltage, not a new independent meter measurement of the 3V3 header.
+No program/erase/reset command was attempted in this condition. The last
+verified running firmware remains motion-22.
+
+The operator asked to stop requesting manual meter measurements. Further
+deployment requires restoration of target power/connectivity; neither battery
+voltage accuracy nor the reference-first acquisition has been accepted on
+hardware. Motor operation was not performed.
