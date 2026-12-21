@@ -32,3 +32,21 @@ the saturation resolved without actual readback.
 
 ST errata:
 https://www.st.com/resource/en/errata_sheet/es0430-stm32g471xx473xx474xx483xx484xx-device-errata-stmicroelectronics.pdf#page=17
+
+## Actual AGX readback (2026-12-21)
+
+After the operator stopped ROS launch, the updater found no runtime or serial
+owner, held the serial port exclusively, and confirmed fresh four-drive feedback:
+all healthy, disabled, stationary, with zero errors. The single expected ST-LINK
+`0038001A3235511837333439` was selected. OpenOCD program/verify/reset succeeded;
+BOOT and read-only INFO both identified `m1-motion-22`.
+
+HEX SHA-256:
+`c16745f7196e274f10c7da90d60a1e116418d084946e4642aa1265e73e3303bc`.
+AGX log: `~/m1_motion22_flash_20261221.log`.
+
+Repeated passive records remain `valid=0 reason=adc_saturated adc=4095
+vref_mv=0 voltage_mv=NA`. Matching the reference settings did NOT resolve the
+observed saturation. No motor operation was performed. A0-to-board-GND isolation
+is pending. Zero reference in this record means the A0 fault stopped acquisition
+before VREFINT was sampled; it does not measure VREF+ as zero.
