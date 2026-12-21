@@ -11,12 +11,12 @@ static M1_BatterySample sample;
 static BatteryReading readings[M1_BATTERY_MAX_SAMPLES];
 static uint32_t started_at,next_at,pair_at,window_at;
 static uint16_t count,a0_raw;
-static uint8_t initialized,pending,channel,window_fault;
+static uint8_t initialized,pending,channel,window_fault,discard_first;
 static const M1_BatteryConfig config={R1_OHM,R2_OHM,M1_BATTERY_FULL_MV,M1_BATTERY_DIVIDER_VERIFIED};
 
 static void invalid(const char *reason,uint32_t now) {
     sample.valid=0; sample.reason=reason; sample.sampled_at=now;
-    pending=0; channel=0; window_fault=1;
+    pending=0; channel=0; window_fault=1; discard_first=0;
 }
 static void finish_window(uint32_t now) {
     unsigned i,j,trim,kept;
@@ -63,11 +63,15 @@ void M1_BatteryBoard_Init(void) {
     adc.Init.DataAlign=ADC_DATAALIGN_RIGHT;
     adc.Init.ScanConvMode=ADC_SCAN_DISABLE;
     adc.Init.EOCSelection=ADC_EOC_SINGLE_CONV;
-    adc.Init.LowPowerAutoWait=DISABLE; adc.Init.ContinuousConvMode=DISABLE;
+    /* ES0430 2.7.9: idle gaps >1 ms can corrupt the first conversion.
+     * Hardware-continuous conversion keeps the retained result consecutive,
+     * even when CAN/UART work delays this nonblocking poll. */
+    adc.Init.LowPowerAutoWait=DISABLE; adc.Init.ContinuousConvMode=ENABLE;
     adc.Init.NbrOfConversion=1; adc.Init.DiscontinuousConvMode=DISABLE;
     adc.Init.ExternalTrigConv=ADC_SOFTWARE_START;
     adc.Init.ExternalTrigConvEdge=ADC_EXTERNALTRIGCONVEDGE_NONE;
-    adc.Init.DMAContinuousRequests=DISABLE; adc.Init.Overrun=ADC_OVR_DATA_PRESERVED;
+    /* Intermediate continuous results are intentionally overwritten. */
+    adc.Init.DMAContinuousRequests=DISABLE; adc.Init.Overrun=ADC_OVR_DATA_OVERWRITTEN;
     adc.Init.OversamplingMode=DISABLE;
     if(HAL_ADC_Init(&adc)!=HAL_OK || HAL_ADCEx_Calibration_Start(&adc,ADC_SINGLE_ENDED)!=HAL_OK) return;
     LL_ADC_SetCommonPathInternalCh(__LL_ADC_COMMON_INSTANCE(ADC1),LL_ADC_PATH_INTERNAL_VREFINT);
@@ -80,16 +84,27 @@ void M1_BatteryBoard_Poll(void) {
     if(pending) {
         if(__HAL_ADC_GET_FLAG(&adc,ADC_FLAG_EOC)) {
             const uint32_t raw=HAL_ADC_GetValue(&adc);
+            if(discard_first) {
+                /* Keep ADC running: the next observed result follows another
+                 * hardware conversion, with no software idle gap between them. */
+                discard_first=0; started_at=now; return;
+            }
             if(HAL_ADC_Stop(&adc)!=HAL_OK) { invalid("adc_error",now); return; }
             pending=0;
-            /* Reject a rail hit BEFORE trimming it out of the window. */
+            /* Reject a retained rail hit BEFORE trimming the sample window. */
             if(!channel) {
-                if(raw>=4090) { invalid("adc_saturated",now); return; }
+                if(raw>=4090) {
+                    /* Preserve the triggering A0 count; VREF was not sampled. */
+                    sample=m1_battery_convert(&config,(uint16_t)raw,0,*VREFINT_CAL_ADDR,now);
+                    invalid("adc_saturated",now); return;
+                }
                 a0_raw=(uint16_t)raw; channel=1; next_at=now;
             } else {
                 const uint32_t calibration=*VREFINT_CAL_ADDR;
                 if(!raw || raw>4095 || !calibration || calibration>4095 ||
                     3000u*calibration<1800u*raw || 3000u*calibration>3600u*raw) {
+                    sample=m1_battery_convert(&config,a0_raw,(uint16_t)raw,
+                        *VREFINT_CAL_ADDR,now);
                     invalid("invalid_reference",now); return;
                 }
                 readings[count++]=(BatteryReading){a0_raw,(uint16_t)raw};
@@ -113,7 +128,7 @@ void M1_BatteryBoard_Poll(void) {
             (void)HAL_ADC_Stop(&adc); invalid("adc_error",now); return;
         }
         if(!channel) pair_at=now;
-        pending=1; started_at=now;
+        discard_first=1; pending=1; started_at=now;
     }
 }
 M1_BatterySample M1_BatteryBoard_Sample(void) { return sample; }

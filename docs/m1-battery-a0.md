@@ -1,6 +1,14 @@
 # M1 電池電壓：NUCLEO-G474RE A0 分壓量測
 
-2026-12-21 update: motion-20 retains the enabled A0 battery input and updates the declared maximum to 58 V with `M1_BATTERY_INPUT_CONNECTED=1`. Keep the confirmed R1=100 kOhm / R2=5 kOhm divider. A0 must be connected to the divider midpoint, with battery-/NUCLEO GND common, before using this image. The output is battery voltage; SOC percentage is not inferred. Compare the first live reading with the meter before relying on its physical accuracy.
+ADC acquisition correction (motion-21): apply ST ES0430 section 2.7.9 using
+hardware-continuous conversions, discarding the first observed result on each
+channel and retaining a later conversion. CAN/UART polling remains nonblocking.
+The existing rejection rules apply to retained samples; an invalid saturation
+record now preserves its triggering raw A0 count. See the firmware release note
+`docs/m1-motion-21.md`. This addresses a known sampling issue without declaring
+physical measurement accuracy or bypassing real saturation.
+
+2026-12-21 update: motion-21 retains the enabled A0 battery input and updates the declared maximum to 58 V with `M1_BATTERY_INPUT_CONNECTED=1`. Keep the confirmed R1=100 kOhm / R2=5 kOhm divider. A0 must be connected to the divider midpoint, with battery-/NUCLEO GND common, before using this image. The output is battery voltage; SOC percentage is not inferred. Compare the first live reading with the meter before relying on its physical accuracy.
 
 The disconnected-input report below is historical (2026-12-15). It explains why motion-17/18 deliberately withheld voltage while A0 was unwired.
 
