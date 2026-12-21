@@ -1,6 +1,6 @@
 # M1 電池電壓：NUCLEO-G474RE A0 分壓量測
 
-2026-12-21 update: motion-19 enables the operator-requested A0 battery input with `M1_BATTERY_INPUT_CONNECTED=1`. Keep the confirmed R1=100 kOhm / R2=5 kOhm divider. A0 must be connected to the divider midpoint, with battery-/NUCLEO GND common, before using this image. The output is battery voltage; SOC percentage is not inferred. Compare the first live reading with the meter before relying on its physical accuracy.
+2026-12-21 update: motion-20 retains the enabled A0 battery input and updates the declared maximum to 58 V with `M1_BATTERY_INPUT_CONNECTED=1`. Keep the confirmed R1=100 kOhm / R2=5 kOhm divider. A0 must be connected to the divider midpoint, with battery-/NUCLEO GND common, before using this image. The output is battery voltage; SOC percentage is not inferred. Compare the first live reading with the meter before relying on its physical accuracy.
 
 The disconnected-input report below is historical (2026-12-15). It explains why motion-17/18 deliberately withheld voltage while A0 was unwired.
 
@@ -9,7 +9,7 @@ The disconnected-input report below is historical (2026-12-15). It explains why 
 先前約 63–64 V 是浮接 ADC 換算結果，並非實際電池量測；萬用表讀值為 47.7 V。
 以下公式須在分壓實際接線並驗證後才能使用。
 
-使用者指定最高電壓為 **54 V**，並確認 M1 與 `2nd-ugv` 使用相同的 **R1=100 kΩ、R2=5 kΩ** 分壓。`m1-motion-15` 已將這組分壓預設啟用；確認的是硬體配置，實際量測精度仍需現場比對。
+使用者指定最高電壓為 **58 V**，並確認 M1 與 `2nd-ugv` 使用相同的 **R1=100 kΩ、R2=5 kΩ** 分壓。`m1-motion-15` 已將這組分壓預設啟用；確認的是硬體配置，實際量測精度仍需現場比對。
 
 採樣濾波移植自 `D:/code/2nd-ugv/Core/Src/main.c`（來源 commit `6458135`）目前實作，以程式中的 10 ms 分散採樣與截尾平均為準。
 
@@ -33,12 +33,12 @@ STM32 repo：`Core/Inc/m1_battery_config.h`。
 #define R2_OHM 5000.0     /* 下臂：A0 至 GND；單位 Ω */
 #define M1_BATTERY_DIVIDER_VERIFIED 1
 #define M1_BATTERY_INPUT_CONNECTED 1
-#define M1_BATTERY_FULL_MV 54000u
+#define M1_BATTERY_FULL_MV 58000u
 ```
 
-分壓比為 21，54 V 時 A0 約為 2.571 V。`VERIFIED=1` 表示使用者已確認此配置；更換阻值時應同步更新設定，未確認時設回 0。萬用表比對仍用於確認實際精度。
-確認兩個電阻的容差、功率／耐壓、分壓點保護與 ADC 取樣穩定度。A0 不能直接接 54 V。
-54 V 時的分壓點必須低於現場實際 VREF+，並留下容差與瞬變裕量；軟體採至少 10% 量程裕量檢查，不能代替接線前的硬體保護。
+分壓比為 21，58 V 時 A0 約為 2.762 V。`VERIFIED=1` 表示使用者已確認此配置；更換阻值時應同步更新設定，未確認時設回 0。萬用表比對仍用於確認實際精度。
+確認兩個電阻的容差、功率／耐壓、分壓點保護與 ADC 取樣穩定度。A0 不能直接接 58 V。
+58 V 時的分壓點必須低於現場實際 VREF+，並留下容差與瞬變裕量；軟體採至少 10% 量程裕量檢查，不能代替接線前的硬體保護。
 
 換算公式：
 
@@ -68,7 +68,7 @@ M1M1 BATTERY session=<目前連線> seq=<遞增序號> valid=0 reason=divider_un
 M1 的 `BatterySnapshot.voltage_raw` 明確使用 **mV**；保留其他 driver 的既有 raw 單位。新 M1 機型已加入 battery capability，沿用既有 ROS BatterySnapshot 欄位。
 C2 `power.battery` 增加 `voltage_available`／`percentage_available`。Remote Control 的 M1 區塊在只有有效電壓時顯示例如 `48.00 V`；沒有有效資料時顯示 UNKNOWN，不把未知百分比畫成 0%。
 
-**54 V does not determine SOC percentage.** This update supplies voltage only. The host M1 profiles now require fresh voltage for readiness and stop on missing/stale voltage during operation. A voltage-only snapshot retains unknown SOC; no low-voltage cutoff or voltage-to-percentage curve is introduced.
+**58 V does not determine SOC percentage.** This update supplies voltage only. The host M1 profiles now require fresh voltage for readiness and stop on missing/stale voltage during operation. A voltage-only snapshot retains unknown SOC; no low-voltage cutoff or voltage-to-percentage curve is introduced.
 
 ## 驗證與交付界線
 

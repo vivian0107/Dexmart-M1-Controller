@@ -5,13 +5,13 @@
  * Ohms, NOT kilo-ohms. Defaults match 2nd-ugv's 100k/5k divider (ratio 21).
  * VERIFIED means the actual M1 divider wiring/values have been confirmed.
  * A multimeter comparison is still needed to assess physical accuracy.
- * At 54 V, A0 must stay below the actual VREF+ with component/transient margin.
+ * At 58 V, A0 must stay below the actual VREF+ with component/transient margin.
  */
 #define R1_OHM 100000.0
 #define R2_OHM 5000.0
 #define M1_BATTERY_DIVIDER_VERIFIED 1 /* Operator confirmed the 100k/5k divider. */
 #define M1_BATTERY_INPUT_CONNECTED 1 /* Enable the operator-requested A0 battery input (2026-12-21). */
-#define M1_BATTERY_FULL_MV 54000u
+#define M1_BATTERY_FULL_MV 58000u
 
 /* 2nd-ugv's distributed sampling and trimmed mean. */
 #define M1_BATTERY_REPORT_MS 1000u
@@ -26,5 +26,5 @@
 #error "Invalid battery sampling window or trim configuration"
 #endif
 
-/* A maximum voltage alone does not define state of charge. No V/54 percent. */
+/* A maximum voltage alone does not define state of charge. No voltage/max-voltage percentage. */
 #endif
