@@ -1,5 +1,9 @@
 # M1 電池電壓：NUCLEO-G474RE A0 分壓量測
 
+2026-12-21 update: motion-19 enables the operator-requested A0 battery input with `M1_BATTERY_INPUT_CONNECTED=1`. Keep the confirmed R1=100 kOhm / R2=5 kOhm divider. A0 must be connected to the divider midpoint, with battery-/NUCLEO GND common, before using this image. The output is battery voltage; SOC percentage is not inferred. Compare the first live reading with the meter before relying on its physical accuracy.
+
+The disconnected-input report below is historical (2026-12-15). It explains why motion-17/18 deliberately withheld voltage while A0 was unwired.
+
 2026-12-15 更新：使用者確認目前 **A0 沒有接線**。motion-17 的
 `M1_BATTERY_INPUT_CONNECTED=0` 會回報 `input_disconnected`／無有效電壓。
 先前約 63–64 V 是浮接 ADC 換算結果，並非實際電池量測；萬用表讀值為 47.7 V。
@@ -28,6 +32,7 @@ STM32 repo：`Core/Inc/m1_battery_config.h`。
 #define R1_OHM 100000.0   /* 上臂：Battery+ 至 A0；單位 Ω */
 #define R2_OHM 5000.0     /* 下臂：A0 至 GND；單位 Ω */
 #define M1_BATTERY_DIVIDER_VERIFIED 1
+#define M1_BATTERY_INPUT_CONNECTED 1
 #define M1_BATTERY_FULL_MV 54000u
 ```
 
@@ -63,7 +68,7 @@ M1M1 BATTERY session=<目前連線> seq=<遞增序號> valid=0 reason=divider_un
 M1 的 `BatterySnapshot.voltage_raw` 明確使用 **mV**；保留其他 driver 的既有 raw 單位。新 M1 機型已加入 battery capability，沿用既有 ROS BatterySnapshot 欄位。
 C2 `power.battery` 增加 `voltage_available`／`percentage_available`。Remote Control 的 M1 區塊在只有有效電壓時顯示例如 `48.00 V`；沒有有效資料時顯示 UNKNOWN，不把未知百分比畫成 0%。
 
-**54 V 不能單獨定義電量百分比。** 本次移植的是電壓讀取，並未採用來源 README 所述的 48–54 V 線性百分比估算。現有正式手動測試的電池例外政策及其他安全規則保持原設定。
+**54 V does not determine SOC percentage.** This update supplies voltage only. The host M1 profiles now require fresh voltage for readiness and stop on missing/stale voltage during operation. A voltage-only snapshot retains unknown SOC; no low-voltage cutoff or voltage-to-percentage curve is introduced.
 
 ## 驗證與交付界線
 
