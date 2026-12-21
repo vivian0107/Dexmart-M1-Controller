@@ -50,3 +50,18 @@ vref_mv=0 voltage_mv=NA`. Matching the reference settings did NOT resolve the
 observed saturation. No motor operation was performed. A0-to-board-GND isolation
 is pending. Zero reference in this record means the A0 fault stopped acquisition
 before VREFINT was sampled; it does not measure VREF+ as zero.
+
+## Ground and external-signal isolation (2026-12-21)
+
+The operator clarified that the first purported grounded measurement actually
+had no wire connected. That 4095 result must not be classified as a grounded
+ADC failure. After the operator explicitly connected A0 to the same board GND,
+a fresh five-second capture at 16:51:55 produced five records with `adc=0
+vref_mv=3297 valid=0 reason=no_signal`. Zero input is intentionally not admitted
+as a usable battery voltage; the ADC responded correctly at ground.
+
+After the operator reconnected the divider, a fresh five-second capture at
+16:56:28 produced `adc=4090`, `4094`, then `4095`, all invalid/saturated. The
+external signal is not yet accepted. A new meter measurement of the disconnected
+divider output relative to the same board GND is pending. No additional firmware
+change or motor command was made for these captures.
