@@ -43,3 +43,23 @@ The operator asked to stop requesting manual meter measurements. Further
 deployment requires restoration of target power/connectivity; neither battery
 voltage accuracy nor the reference-first acquisition has been accepted on
 hardware. Motor operation was not performed.
+
+## Replacement NUCLEO verified (2026-12-22)
+
+After the operator reported successfully programming another board, AGX
+enumerated ST-LINK `003D00393335511635383531` at
+`/dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_003D00393335511635383531-if02`
+(`ttyACM0`). Codebase commit `73cdadca` updates the full-stack and camera
+profiles to this replacement on branch `feature/m1`; their installed YAML
+symlinks were also verified.
+
+With no runtime/serial owner, a passive capture reported state=off and a valid
+battery record: `adc=3120 vref_mv=3287 voltage_mv=52590 valid=1 reason=ok`.
+The rounded raw/reference values imply approximately 2.504 V at A0. Read-only
+HELLO/INFO then identified `firmware=m1-motion-23` and quad/streaming support.
+The port was closed afterward. No ARM, MOVE or other motor command was sent.
+
+The operator performed the replacement-board programming. This verification
+does not assert that the assistant flashed or byte-verified that board, that the
+divider is calibrated, or that four-drive motion/full-stack startup has passed.
+The original board's OC/low-voltage fault remains a separate hardware issue.
