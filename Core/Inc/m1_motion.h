@@ -2,6 +2,9 @@
 #define M1_MOTION_H
 #include "m1_canopen.h"
 
+/* External gearbox: motor-shaft revolutions per wheel revolution. */
+#define M1_VEHICLE_GEAR_RATIO 30u
+
 /* M1M1: opt-in single bench, two-drive CONFIG or four-drive CONFIG4.
  * No defaults authorize movement.
  * CiA402 SDO control avoids reliance on unverified PDO mappings.

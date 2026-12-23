@@ -221,6 +221,9 @@ static void tests(void) {
         input(&quad,"M1M1 fourtest 4 MOVE 0.1 0\n"); advance(&quad,100);
         assert(quad.target[0]>0 && quad.target[1]<0 && quad.target[2]<0 && quad.target[3]>0);
         assert(quad.target[0]==-quad.target[2] && quad.target[1]==-quad.target[3]);
+        /* 30:1 requests ~130 rpm here; the fixture's 100 rpm cap still applies.
+         * The old 10:1 conversion would only request ~43 rpm. */
+        assert(quad.target[0]==100);
         input(&quad,"M1M1 fourtest 5 MOVE -0.1 0\n"); advance(&quad,100);
         assert(quad.target[0]<0 && quad.target[1]>0 && quad.target[2]>0 && quad.target[3]<0);
         input(&quad,"M1M1 fourtest 6 MOVE 0 0.2\n"); advance(&quad,100);

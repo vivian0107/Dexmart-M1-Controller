@@ -171,21 +171,24 @@ static void test_units_and_differential(void) {
 
 static void test_supplied_vehicle_geometry(void) {
     /* User-supplied nominal dimensions; verification here is test-only. */
-    const M1_DifferentialConfig c = {0.739, 0.220, 0.220, 10, 10, 4000, 1, 1, 1};
+    const M1_DifferentialConfig c = {0.739, 0.220, 0.220, 30, 30, 3000, 1, 1, 1};
     double left, right;
     assert(m1_differential_rpm(&c, 1, 0, &left, &right) == M1_OK);
-    near(left, 434.0589357051691);
+    near(left, 1302.1768071155073);
     near(right, left);
     assert(m1_differential_rpm(&c, 0, 1, &left, &right) == M1_OK);
-    near(left, -160.38477674306);
-    near(right, 160.38477674306);
+    near(left, -481.15433022918);
+    near(right, 481.15433022918);
     assert(m1_differential_rpm(&c, 0, -1, &left, &right) == M1_OK);
-    near(left, 160.38477674306);
-    near(right, -160.38477674306);
-    /* Reconstruct body motion from unequal wheel targets, including 10:1 gear. */
+    near(left, 481.15433022918);
+    near(right, -481.15433022918);
+    /* 100 wheel rpm = 3000 motor rpm = 2.3038346 m/s. */
+    assert(m1_differential_rpm(&c, 100.0 * 6.28318530717958647692 * 0.220 / 60.0, 0, &left, &right) == M1_OK);
+    near(left, 3000); near(right, 3000);
+    /* Reconstruct body motion from unequal wheel targets, including 30:1 gear. */
     assert(m1_differential_rpm(&c, 0.5, 0.4, &left, &right) == M1_OK);
-    left *= 6.28318530717958647692 * 0.220 / 600.0;
-    right *= 6.28318530717958647692 * 0.220 / 600.0;
+    left *= 6.28318530717958647692 * 0.220 / 1800.0;
+    right *= 6.28318530717958647692 * 0.220 / 1800.0;
     near((left + right) / 2.0, 0.5);
     near((right - left) / 0.739, 0.4);
 }
