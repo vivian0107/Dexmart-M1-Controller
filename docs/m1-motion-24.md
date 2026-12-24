@@ -31,3 +31,30 @@ physical motor operation was performed.
 
 SHA-256 of the generated HEX:
 `b5858918d50fc1487005914ed07b559a3f0eab1e404a997427ea05af123486f8`.
+
+## Deployment on laki3 (2026-12-24)
+
+Programmed from AGX `100.78.219.39` with OpenOCD 0.11.0, selecting replacement
+ST-LINK `003D00393335511635383531`. Before programming, ROS was stopped, the
+serial port was unused, and all four drives reported disabled/off, zero actual
+velocity and zero errors. Debugger-reported target voltage was approximately
+3.28 V.
+
+The uploaded HEX matched the SHA-256 above. The previous full 512 KiB Flash was
+backed up on AGX at
+`/home/laki3/.cache/m1-motion24-20261224-peteqodx/stm32-before-motion24.bin`,
+SHA-256 `89b9ed429bcee25568f936261a9d84a47342cf42837013d980a1598f287ccd25`.
+Programming completed and OpenOCD reported `Verified OK`, then reset the target.
+
+The first HELLO did not respond. Passive STATE/BATTERY traffic was present;
+after newline framing synchronization, HELLO and INFO completed successfully.
+Actual INFO reported `firmware=m1-motion-24`, `quad=1`, `streaming_feedback=1`
+and `gear_ratio=30`. Passive battery feedback was valid at 53710 mV. The MCU
+remained off/unconfigured, ready for the next runtime startup to configure it.
+No ARM, MOVE or motor-operation test was sent.
+
+AGX source HEAD was codebase `5f991e8b`, and its installed runtime contained the
+30:1 firmware compatibility check. ROS was left stopped. The backup, OpenOCD
+logs and `deployment.json` remain in the cache directory above. This establishes
+programming, Flash verification and version readback; it does not establish
+physical speed, battery calibration or navigation acceptance.
