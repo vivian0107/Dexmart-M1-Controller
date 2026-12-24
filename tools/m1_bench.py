@@ -274,7 +274,12 @@ def main():
         import serial
     except ImportError:
         parser.error("Install pyserial: python -m pip install pyserial")
-    with serial.Serial(args.port, 115200, timeout=0.02, write_timeout=0.2) as port:
+    try:
+        serial_port = serial.Serial(args.port, 115200, timeout=0.02, write_timeout=0.2, exclusive=True)
+    except serial.SerialException as error:
+        print(f"FAIL: cannot open {args.port}: {error}. Close ROS or other diagnostic readers first.")
+        return 1
+    with serial_port as port:
         time.sleep(0.3)
         port.reset_input_buffer()
         link = BenchLink(port, args.raw)
